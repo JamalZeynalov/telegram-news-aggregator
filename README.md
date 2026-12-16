@@ -1,44 +1,135 @@
-# Telegram News Aggregator
+# Агрегатор новин у Telegram
 
-Forwards posts from news channels on your own Telegram account into topic
-groups (News, Memes, Crypto, ...), marks the sources read, and archives and
-mutes them. You read only the topic groups.
+Збирає пости з каналів, на які ти підписаний, і пересилає їх у супергрупи з темами: Новини, Меми, Крипто, IT, Радар тощо. Читаєш тільки ці групи, а самі канали лежать в архіві без звуку.
 
-## Setup
+Агрегатор працює цілодобово на безкоштовному сервері Oracle. На Маку лишається тільки застосунок у рядку меню, через який ним керуєш.
 
-1. Get `api_id` / `api_hash` at https://my.telegram.org → API development tools.
-2. `cp .env.example .env` and fill in both values.
-3. Install:
-   ```bash
-   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-   ```
-4. Run (first run asks for phone, login code, 2FA password):
-   ```bash
-   .venv/bin/python aggregator.py
-   ```
+## Найчастіші команди
 
-## Managing topics
-
-1. Create a bot with @BotFather (`/newbot`) and put its token in `.env` as `BOT_TOKEN`.
-2. Start the aggregator, open your bot, press **Start**.
-3. Use the command menu (`/menu`, `/add`, `/remove`, `/topics`, `/new Name`, `/delete`)
-   or the inline buttons. Forward any channel post to the bot to route that channel.
-
-Only your own account can use the bot.
-
-## Autostart on macOS
+Оновити сервер після змін у коді (~30 с):
 
 ```bash
-./install_autostart.sh
+deploy/deploy.sh
 ```
 
-## Never commit
+Перезібрати й перевстановити застосунок у рядку меню (~1 хв):
 
-`.env` (API keys, bot token), `account.session`, `bot.session` (logged-in Telegram session), `aggregator.db`.
+```bash
+native/build.sh --install
+```
 
-## Desktop app
+Подивитись лог на сервері:
 
-The aggregator serves a local API on `127.0.0.1:8765` (token in `.api_token`).
-`app/index.html` is published as a Claude artifact with the `desktop` capability:
-install it as a Mac app from the Claude desktop app. It starts the aggregator
-service if needed, and lets you search sources and assign them to topics.
+```bash
+ssh newsagg 'tail -50 newsagg/aggregator.log'
+```
+
+Перезапустити агрегатор: меню газети → «Перезапустити агрегатор», або `ssh newsagg sudo systemctl restart newsagg`.
+
+## Що він уміє
+
+1. Пересилає нові пости з каналу в тему, до якої цей канал прив'язаний. Пересилає через бота, тому пости в групах лишаються непрочитаними, а в самих каналах позначаються прочитаними.
+2. Ховає дублікати. Порівнює текст за змістом (локальна модель MiniLM) і фото за перцептивним хешем. Поріг схожості 0.80. Якщо пости вийшли з різницею до 10 хвилин, поріг 0.70, бо канали переписують ту саму новину своїми словами.
+3. Фільтрує за категоріями. Ти показуєш кілька прикладів («Відбій тривоги», «Не Київ»), і схожі пости більше не пересилаються. Є також ключові слова.
+4. Відсіює рекламу без AI: дивиться на посилання на інші канали, інвайти, ботів, реферальні параметри й рекламні слова. Підписи, які канал ставить під кожен свій пост, він вивчає сам і рекламою не вважає.
+5. Показує в адмінці все, що відсіяв, з причиною. Кнопкою «Це важливе, переслати» можна переслати пропущене і навчити фільтр.
+6. Дає змогу сховати джерело, вийти з каналу, приглушити групу і поставити групі свою картинку.
+
+Усе працює без платних API. Модель і хеші рахуються на сервері.
+
+## Як це влаштовано
+
+```
+Telegram-канали
+      │  твій акаунт (userbot, Telethon)
+      ▼
+Сервер Oracle (Ubuntu 24.04, ARM, Always Free)
+  aggregator.py   читає канали, фільтрує, шукає дублі
+  api.py          адмінка й API на 127.0.0.1:8765
+  aggregator.db   SQLite: теми, джерела, пости, фільтри
+      │  бот пересилає через канал «Агрегатор · буфер»
+      ▼
+Твої групи з темами
+
+Мак: «Агрегатор новин (меню).app»
+  тримає SSH-тунель 127.0.0.1:18765 → сервер:8765
+  і показує адмінку в окремому вікні
+```
+
+Адмінку не видно з інтернету: вона слухає лише `127.0.0.1` на сервері. Застосунок дістається до неї через SSH твоїм ключем `~/.ssh/newsagg_ed25519` і сам перепідключається після сну або зміни мережі.
+
+## Файли
+
+| Файл | Що робить |
+|---|---|
+| `aggregator.py` | головний процес: userbot, бот, пересилання |
+| `dedup.py` | дублікати, категорії-фільтри, ключові слова |
+| `ads.py` | розпізнавання реклами |
+| `api.py` | HTTP API для адмінки |
+| `app/index.html` | сторінка адмінки (її віддає сервер) |
+| `bot_admin.py` | команди бота: `/menu`, `/add`, `/remove`, `/topics`, `/new Назва`, `/delete` |
+| `storage.py` | теми, джерела, налаштування |
+| `setup_bot.py` | створює бота через @BotFather і пише токен у `.env` |
+| `native/` | застосунок у рядку меню (Swift, AppKit) |
+| `deploy/` | скрипти сервера: налаштування, деплой, переїзд, бекап |
+| `docs/oracle-migration.md` | план і хід переїзду на Oracle |
+
+## Сервер
+
+- Oracle Cloud, регіон Амстердам, машина `newsagg`: 2 ядра ARM, 12 ГБ пам'яті, 45 ГБ диска. Усе в межах Always Free, тобто $0. Бюджетне сповіщення спрацює, якщо рахунок перевищить $1.
+- Хост `newsagg` прописаний у `~/.ssh/config`, користувач `ubuntu`.
+- Сервіс systemd `newsagg`: стартує із системою і перезапускається, якщо впаде.
+- Лог: `~/newsagg/aggregator.log`, ротується щодня.
+- Бекап: щоночі о 03:30 Мак забирає копію бази в `~/Backups/newsagg` і зберігає останні 14 днів (`deploy/backup.sh`, launchd `com.newsagg.backup`).
+
+## Застосунок у рядку меню
+
+Значок газети. Показує, чи працює агрегатор і скільки постів сьогодні переслано, відсіяно як дублі й відфільтровано. Звідти ж:
+
+- «Відкрити адмінку» (⌘O);
+- режим дублікатів: вимкнено, тест (тільки позначати) або увімкнено (ховати);
+- «Перезапустити агрегатор» (⌘R);
+- «Сервер і токен…»: SSH-хост (`newsagg`) і токен API з `.api_token`;
+- «Запускати при вході».
+
+Якщо сервер не відповідає понад 5 хвилин, приходить сповіщення.
+
+## Встановлення з нуля
+
+Займає 1-2 години. Кроки 1, 3 і 4 робиш сам: там акаунти, телефон, коди й картка.
+
+1. Отримай `api_id` і `api_hash` на https://my.telegram.org → API development tools.
+2. Заповни `.env` за зразком `.env.example`:
+   ```bash
+   cp .env.example .env
+   ```
+3. Увійди в Telegram локально й створи бота. Перший запуск попросить телефон, код і пароль 2FA:
+   ```bash
+   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+   .venv/bin/python setup_bot.py
+   ```
+4. Створи машину в Oracle (Ubuntu 24.04, VM.Standard.A1.Flex), додай свій SSH-ключ, дай їй публічну IP і пропиши хост `newsagg` у `~/.ssh/config`.
+5. Налаштуй сервер і перенеси сесії та базу. Скрипт `migrate.sh` спершу зупиняє агрегатор на Маку:
+   ```bash
+   deploy/deploy.sh --setup
+   deploy/migrate.sh
+   ```
+6. Збери застосунок і вкажи в «Сервер і токен…» SSH-хост `newsagg`:
+   ```bash
+   native/build.sh --install
+   ```
+
+Агрегатор можна запускати й тільки на Маку, без сервера: `./install_autostart.sh` ставить його в автозапуск через launchd. Тоді в застосунку поле SSH-хоста лиши порожнім.
+
+## Відкат на Мак
+
+1. `ssh newsagg sudo systemctl stop newsagg`
+2. Скопіюй з сервера `aggregator.db`, `account.session`, `bot.session` у папку проєкту.
+3. `launchctl load ~/Library/LaunchAgents/com.newsagg.aggregator.plist`
+4. У застосунку очисти поле SSH-хоста.
+
+Сесія Telegram не може працювати у двох місцях одночасно: Telegram розірве обидва підключення (`AUTH_KEY_DUPLICATED`). Завжди спершу зупиняй одне, потім запускай інше.
+
+## Ніколи не комітити
+
+`.env` (ключі API, токен бота), `account.session` і `bot.session` (вхід у твій Telegram), `.api_token`, `aggregator.db`. Вони в `.gitignore`. На сервер вони потрапляють тільки через `scp` у `migrate.sh`, не через git.
