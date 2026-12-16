@@ -36,6 +36,16 @@ aside{border-right:1px solid var(--line);padding:14px 10px}
 .nav{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;padding:8px 10px;min-height:40px}
 .nav.sel{background:var(--panel)}
 .nav .sw{width:10px;height:10px;border-radius:3px;flex:none}
+.nav .sw.img{width:20px;height:20px;border-radius:50%;margin:-5px -5px -5px 0;background:center/cover}
+.tphoto{position:relative;flex:none;align-self:center;width:48px;height:48px;min-height:0;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--panel) center/cover}
+.tphoto:hover{background-color:var(--line);filter:brightness(.8)}
+.tphoto.busy{animation:pulse 1s infinite alternate}
+@keyframes pulse{to{opacity:.4}}
+.pmenu{position:absolute;z-index:20;top:56px;left:0;display:flex;flex-direction:column;gap:2px;padding:6px;border-radius:12px;background:var(--panel);border:1px solid var(--line);box-shadow:0 12px 30px #0008;min-width:230px}
+.pmenu button{text-align:left;background:none;white-space:nowrap}
+.pmenu button:hover{background:var(--line)}
+.trow{display:contents}
+.title-row{position:relative}
 .nav .n{margin-left:auto;color:var(--mute);font-size:13px}
 .label{font-size:12px;color:var(--mute);margin:16px 10px 6px}
 .newtopic{display:flex;gap:6px;margin:10px 4px}
@@ -166,7 +176,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
     <form class="newtopic" id="newTopic"><input type="text" id="topicName" placeholder="Нова тема" aria-label="Назва нової теми"><button class="primary" aria-label="Створити тему">+</button></form>
   </aside>
   <section>
-    <div class="title-row"><h2 id="viewTitle">Усі джерела</h2><span id="viewCount"></span><div class="chips" id="ttabs" hidden><button class="chip" data-tt="posts">Пости</button><button class="chip" data-tt="dups">Дублікати</button><button class="chip" data-tt="sources">Джерела</button></div><button class="danger" id="delTopic" hidden>Видалити тему</button></div>
+    <div class="title-row"><div class="trow"><button class="tphoto" id="tphoto" hidden aria-label="Картинка групи" title="Змінити картинку групи"></button><div class="pmenu" id="pmenu" hidden><button data-p="gen">✨ Згенерувати картинку</button><button data-p="file">📁 Завантажити свою…</button></div></div><input type="file" id="pfile" accept="image/*" hidden><h2 id="viewTitle">Усі джерела</h2><span id="viewCount"></span><div class="chips" id="ttabs" hidden><button class="chip" data-tt="posts">Пости</button><button class="chip" data-tt="dups">Дублікати</button><button class="chip" data-tt="sources">Джерела</button></div><button class="danger" id="delTopic" hidden>Видалити тему</button></div>
     <div class="bar">
       <input type="search" id="q" placeholder="Пошук за назвою або @username  (⌘F)" aria-label="Пошук">
       <div class="chips" id="kinds">
@@ -315,12 +325,16 @@ function render() {
   $("nMuted").textContent = data.sources.filter((s) => s.muted).length;
   $("nHidden").textContent = data.sources.filter((s) => s.hidden && !s.muted).length;
   $("topics").innerHTML = data.topics.map((t) =>
-    `<button class="nav" data-f="${t.id}"><span class="sw" style="background:${topicColor(t.id)}"></span>${esc(t.name)}<span class="n">${t.count}</span></button>`).join("");
+    `<button class="nav" data-f="${t.id}">${tphotos[t.id] ? `<span class="sw img" style="background-image:url('${tphotos[t.id]}')"></span>` : `<span class="sw" style="background:${topicColor(t.id)}"></span>`}${esc(t.name)}<span class="n">${t.count}</span></button>`).join("");
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("sel", b.dataset.f === String(filter)));
 
   const topic = data.topics.find((t) => String(t.id) === String(filter));
   $("viewTitle").textContent = topic ? topic.name : ({free: "Нерозподілені", hidden: "Приховані", muted: "Заглушені"})[filter] || "Усі джерела";
   $("delTopic").hidden = !topic;
+  $("tphoto").hidden = !topic;
+  if (!topic) $("pmenu").hidden = true;
+  if (topic) $("tphoto").style.backgroundImage = tphotos[topic.id] ? `url('${tphotos[topic.id]}')` : "none";
+  data.topics.forEach((t) => { if (!(t.id in tphotos)) loadPhoto(t.id); });
   $("delTopic").textContent = confirmDel ? "Точно видалити? Натисни ще раз" : "Видалити тему";
 
   const q = $("q").value.trim().toLowerCase().replace(/^@/, "");
@@ -371,6 +385,19 @@ function render() {
 }
 
 const STATUS = { similar: "схоже", dup: "дубль, сховано", filtered: "відфільтровано" };
+// Group pictures: topic id -> data URL (null while loading or when the group has none).
+const tphotos = {};
+async function loadPhoto(id) {
+  tphotos[id] = null;
+  try { const r = await api(`/topics/photo?id=${id}`); if (r.photo) { tphotos[id] = r.photo; render(); } } catch {}
+}
+async function setPhoto(body) {
+  const id = Number(filter);
+  $("pmenu").hidden = true; $("tphoto").classList.add("busy");
+  try { const r = await api("/topics/photo", { id, ...body }); tphotos[id] = r.photo; render(); toast("Картинку групи змінено"); }
+  catch (err) { toast("Не вдалося: " + err.message); }
+  $("tphoto").classList.remove("busy");
+}
 let pdata = null, pbusy = false, topicTab = "posts", pickFor = null, openCat = null, armedCat = null;
 const previews = {};
 
@@ -631,6 +658,20 @@ function bind() {
     try { const r = await api("/topics", { name }); $("topicName").value = ""; filter = String(r.id); toast(`Тему «${name}» створено, група є в Telegram`); }
     catch (err) { toast(err.message === "topic exists" ? "Така тема вже є" : "Не вдалося: " + err.message); }
     await load();
+  });
+  $("tphoto").addEventListener("click", (e) => { e.stopPropagation(); $("pmenu").hidden = !$("pmenu").hidden; });
+  document.addEventListener("click", (e) => { if (!e.target.closest("#pmenu")) $("pmenu").hidden = true; });
+  $("pmenu").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.p === "gen") setPhoto({ generated: true });
+    else { $("pmenu").hidden = true; $("pfile").click(); }
+  });
+  $("pfile").addEventListener("change", () => {
+    const f = $("pfile").files[0]; $("pfile").value = ""; if (!f) return;
+    if (f.size > 12e6) return toast("Картинка завелика, до 12 МБ");
+    const reader = new FileReader();
+    reader.onload = () => setPhoto({ image: reader.result });
+    reader.readAsDataURL(f);
   });
   $("delTopic").addEventListener("click", async () => {
     if (!confirmDel) { confirmDel = true; render(); return; }

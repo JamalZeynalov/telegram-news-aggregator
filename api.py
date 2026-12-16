@@ -18,10 +18,14 @@ POST /categories/update {"id", "name"?, "threshold"?}
 POST /categories/delete {"id"}
 POST /keywords         {"text"}      POST /keywords/delete {"id"}
 POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99}
+GET  /topics/photo?id=  {"photo": data URL | null}   the group's current picture
+POST /topics/photo     {"id", "image": data URL | "generated": true}   set the group's picture
 """
 
 import asyncio
+import base64
 import collections
+import io
 import re
 import logging
 import os
@@ -34,10 +38,12 @@ from typing import Awaitable, Callable
 
 from aiohttp import web
 from telethon import TelegramClient, utils
-from telethon.tl.functions.channels import JoinChannelRequest
-from telethon.tl.types import Channel
+from PIL import Image
+from telethon.tl.functions.channels import EditPhotoRequest, JoinChannelRequest
+from telethon.tl.types import Channel, InputChatUploadedPhoto, MessageActionChatEditPhoto
 
 import dedup
+import topic_art
 from storage import Storage
 
 log = logging.getLogger("api")
@@ -255,6 +261,47 @@ def make_app(d: Deps, token: str) -> web.Application:
         topic = d.store.add_topic(name, chat_id)
         return web.json_response({"id": topic.id})
 
+    photos: dict[int, str | None] = {}  # chat_id -> data URL, so the page doesn't refetch
+
+    async def topic_photo(request):
+        topic = d.store.topic_by_id(int(request.query["id"]))
+        if not topic:
+            return web.json_response({"error": "no such topic"}, status=404)
+        if topic.chat_id not in photos:
+            data = await d.client.download_profile_photo(topic.chat_id, file=bytes)
+            photos[topic.chat_id] = ("data:image/jpeg;base64," + base64.b64encode(data).decode()) if data else None
+        return web.json_response({"photo": photos[topic.chat_id]})
+
+    async def set_topic_photo(request):
+        body = await request.json()
+        topic = d.store.topic_by_id(int(body["id"]))
+        if not topic:
+            return web.json_response({"error": "no such topic"}, status=404)
+        if body.get("generated"):
+            raw = topic_art.jpeg(topic.name)
+        else:
+            try:
+                raw = base64.b64decode(str(body["image"]).split(",", 1)[-1])
+                img = Image.open(io.BytesIO(raw)).convert("RGB")
+            except Exception:
+                return web.json_response({"error": "це не картинка"}, status=400)
+            side = min(img.size)  # Telegram shows a circle: crop to a centred square
+            img = img.crop(((img.width - side) // 2, (img.height - side) // 2,
+                            (img.width + side) // 2, (img.height + side) // 2)).resize((640, 640))
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=92)
+            raw = buf.getvalue()
+        file = await d.client.upload_file(raw, file_name="photo.jpg")
+        updates = await d.client(EditPhotoRequest(topic.chat_id, InputChatUploadedPhoto(file)))
+        # Drop the "photo changed" service message so the group stays news-only.
+        notices = [m.id for m in getattr(updates, "updates", [])
+                   for m in [getattr(m, "message", None)]
+                   if m is not None and isinstance(getattr(m, "action", None), MessageActionChatEditPhoto)]
+        if notices:
+            await d.client.delete_messages(topic.chat_id, notices)
+        photos[topic.chat_id] = "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+        return web.json_response({"photo": photos[topic.chat_id]})
+
     async def delete_topic(request):
         topic = d.store.topic_by_id(int((await request.json())["id"]))
         if topic:
@@ -287,7 +334,7 @@ def make_app(d: Deps, token: str) -> web.Application:
         cache["sources"] = [s for s in cache["sources"] if s["id"] != source_id]
         return web.json_response({"ok": True})
 
-    app = web.Application(middlewares=[auth])
+    app = web.Application(middlewares=[auth], client_max_size=20 * 1024 * 1024)  # photo uploads
     async def page(request):
         return web.FileResponse(os.path.join(HERE, "app", "index.html"),
                                 headers={"Cache-Control": "no-store"})
@@ -328,6 +375,8 @@ def make_app(d: Deps, token: str) -> web.Application:
         web.post("/route", route),
         web.post("/topics", new_topic),
         web.post("/topics/delete", delete_topic),
+        web.get("/topics/photo", topic_photo),
+        web.post("/topics/photo", set_topic_photo),
         web.post("/hide", hide),
         web.post("/leave", leave),
         web.post("/dedup", set_dedup),
