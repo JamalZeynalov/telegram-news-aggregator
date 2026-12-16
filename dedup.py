@@ -35,6 +35,10 @@ IMAGE_MAX_DISTANCE = 6      # Hamming distance between 64-bit perceptual hashes
 MODES = ("off", "shadow", "on")
 DEFAULT_MODE = "shadow"
 DEFAULT_THRESHOLD = 0.80
+# Channels repost the same event within minutes, each in its own words; such pairs
+# score a bit lower (0.70-0.79), so posts this close in time get a lower bar.
+RECENT_WINDOW = 10 * 60
+RECENT_DROP = 0.10
 DEFAULT_FILTER_THRESHOLD = 0.78  # per category; the app shows what it would stop
 
 _URL = re.compile(r"https?://\S+|t\.me/\S+|www\.\S+")
@@ -178,13 +182,14 @@ class Dedup:
         if (sig.vector is None or len(sig.text) < MIN_TEXT) and sig.phash is None:
             return None
         rows = self.db.execute(
-            """SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash
+            """SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash, ts
                FROM posts WHERE topic_id=? AND source_id<>? AND ts>? AND status IN ('sent', 'similar')
                ORDER BY ts DESC""",
             (topic_id, source_id, time.time() - WINDOW),
         ).fetchall()
+        now = time.time()
         best: Match | None = None
-        for pid, title, fchat, fmsg, note, vec, ph in rows:
+        for pid, title, fchat, fmsg, note, vec, ph, ts in rows:
             if sig.phash is not None and ph is not None:
                 dist = hamming(sig.phash, ph & (2**64 - 1))
                 if dist <= IMAGE_MAX_DISTANCE:
@@ -193,7 +198,8 @@ class Dedup:
                         best = Match(pid, "image", score, title, fchat, fmsg, note)
             if sig.vector is not None and vec is not None and len(sig.text) >= MIN_TEXT:
                 score = float(np.frombuffer(vec, dtype=np.float32) @ sig.vector)
-                if score >= threshold and (not best or score > best.score):
+                bar = threshold - RECENT_DROP if now - ts <= RECENT_WINDOW else threshold
+                if score >= bar and (not best or score > best.score):
                     best = Match(pid, "text", score, title, fchat, fmsg, note)
         return best
 
