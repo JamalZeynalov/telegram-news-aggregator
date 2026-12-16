@@ -82,6 +82,9 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .seg button.sel{background:var(--blue);font-weight:600}
 .thr{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--mute)}
 .thr input{flex:1;accent-color:var(--teal)}
+.thrs{display:grid;grid-template-columns:max-content minmax(80px,1fr) 3.2em;align-items:center;gap:10px 10px;margin-top:10px}
+.thrs .thr{display:contents}
+.thrs .thr b{text-align:right}
 .badge{font-size:11px;border-radius:6px;padding:1px 6px;margin-left:4px;white-space:nowrap}
 .badge.similar{background:#f7e46326;color:var(--sun)}
 .badge.dup{background:#e8452c26;color:#ff8a75}
@@ -188,8 +191,10 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
         <button data-m="off" role="radio">Вимк</button><button data-m="shadow" role="radio">Тест</button><button data-m="on" role="radio">Увімк</button>
       </div>
       <p id="ddHint"></p>
+      <div class="thrs">
       <label class="thr">Схожість<input type="range" id="ddThr" min="0.6" max="0.95" step="0.01"><b id="ddThrV"></b></label>
-      <label class="thr" title="Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий">Схожість у межах 10 хвилин<input type="range" id="ddRec" min="0.5" max="0.95" step="0.01"><b id="ddRecV"></b></label>
+      <label class="thr" title="Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий">Схожість у межах 10 хв<input type="range" id="ddRec" min="0.5" max="0.95" step="0.01"><b id="ddRecV"></b></label>
+      </div>
     </div>
     <h3>Останні пересилання</h3><div id="feed"></div>
   </div>
