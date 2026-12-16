@@ -1,0 +1,16 @@
+[Unit]
+Description=Telegram news aggregator
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/newsagg
+ExecStart=/home/ubuntu/newsagg/.venv/bin/python aggregator.py
+Restart=always
+RestartSec=5
+StandardOutput=append:/home/ubuntu/newsagg/aggregator.log
+StandardError=inherit
+
+[Install]
+WantedBy=multi-user.target
