@@ -165,7 +165,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
     blocked = (f"реклама: {ad.summary()}", None, None) if ad else None
     try:
         sig = await dedup.signature(client, messages)
-        blocked = blocked or dedup.check_filters(raw_text, sig)
+        blocked = blocked or dedup.check_filters(raw_text, sig, topic.id)
         if not blocked and mode != "off":
             match = dedup.find(topic.id, chat.id, sig, threshold, recent_threshold)
     except Exception:

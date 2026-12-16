@@ -112,6 +112,11 @@ class Dedup:
                 vector BLOB NOT NULL,
                 created REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS category_off (   -- topics where a category does not apply
+                category_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                PRIMARY KEY (category_id, topic_id)
+            );
             CREATE TABLE IF NOT EXISTS filters (
                 id INTEGER PRIMARY KEY,
                 kind TEXT NOT NULL,          -- "semantic" | "keyword"
@@ -272,9 +277,12 @@ class Dedup:
         self.db.commit()
 
     def categories(self) -> list[dict]:
-        cats = {i: {"id": i, "name": n, "threshold": t, "hits": h, "examples": []}
+        cats = {i: {"id": i, "name": n, "threshold": t, "hits": h, "examples": [], "off_topics": []}
                 for i, n, t, h in self.db.execute(
                     "SELECT id, name, threshold, hits FROM categories ORDER BY name")}
+        for cid, tid in self.db.execute("SELECT category_id, topic_id FROM category_off"):
+            if cid in cats:
+                cats[cid]["off_topics"].append(tid)
         for eid, cid, pol, text in self.db.execute(
                 "SELECT id, category_id, polarity, text FROM examples ORDER BY created"):
             if cid in cats:
@@ -301,7 +309,18 @@ class Dedup:
                             (min(0.97, max(0.4, threshold)), cid))
         self.db.commit()
 
+    def set_category_topic(self, cid: int, topic_id: int, on: bool) -> None:
+        if on:
+            self.db.execute("DELETE FROM category_off WHERE category_id=? AND topic_id=?", (cid, topic_id))
+        else:
+            self.db.execute("INSERT OR IGNORE INTO category_off VALUES (?, ?)", (cid, topic_id))
+        self.db.commit()
+
+    def _off(self) -> set[tuple[int, int]]:
+        return set(self.db.execute("SELECT category_id, topic_id FROM category_off").fetchall())
+
     def delete_category(self, cid: int) -> None:
+        self.db.execute("DELETE FROM category_off WHERE category_id=?", (cid,))
         self.db.execute("DELETE FROM examples WHERE category_id=?", (cid,))
         self.db.execute("DELETE FROM categories WHERE id=?", (cid,))
         self.db.commit()
@@ -339,7 +358,8 @@ class Dedup:
         neg = float((keep @ vec).max()) if keep is not None else -1.0
         return pos, neg
 
-    def check_filters(self, raw_text: str, sig: Signature) -> tuple[str, float, int | None] | None:
+    def check_filters(self, raw_text: str, sig: Signature,
+                      topic_id: int | None = None) -> tuple[str, float, int | None] | None:
         """(reason, score, category id) when the post must not be forwarded."""
         low = (raw_text or "").lower()
         for fid, label in self.db.execute("SELECT id, label FROM filters WHERE kind='keyword'").fetchall():
@@ -350,7 +370,10 @@ class Dedup:
         if sig.vector is None:
             return None
         best = None
+        off = self._off()
         for cid, (name, thr, block, keep) in self._category_vectors().items():
+            if (cid, topic_id) in off:
+                continue
             pos, neg = self._score(sig.vector, block, keep)
             if pos >= thr and pos > neg and (best is None or pos > best[1]):
                 best = (f"категорія «{name}» ({pos:.0%})", pos, cid)
@@ -367,9 +390,12 @@ class Dedup:
         name, thr, block, keep = cat
         thr = cat[1] if threshold is None else threshold
         out = []
-        for pid, src, text, vec in self.db.execute(
-                "SELECT id, source_title, text, vector FROM posts WHERE vector IS NOT NULL "
+        off = {t for c, t in self._off() if c == cid}
+        for pid, src, text, vec, tid in self.db.execute(
+                "SELECT id, source_title, text, vector, topic_id FROM posts WHERE vector IS NOT NULL "
                 "ORDER BY ts DESC LIMIT ?", (limit,)):
+            if tid in off:
+                continue
             pos, neg = self._score(np.frombuffer(vec, dtype=np.float32), block, keep)
             if pos >= thr - 0.1:  # show near-misses too, so you can see where the line is
                 out.append({"id": pid, "source": src, "text": (text or "")[:200],

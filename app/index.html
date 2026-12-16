@@ -49,6 +49,8 @@ section{padding:16px 20px}
 .chips{display:flex;gap:6px}
 .chip{min-height:32px;padding:0 12px;font-size:13px;border-radius:999px}
 .chip.sel{background:var(--ink);color:var(--bg)}
+.ctopics{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.ctopics .chip{min-height:26px;padding:0 10px;font-size:12px}
 .title-row{display:flex;align-items:baseline;gap:12px;margin:4px 0 14px}
 h2{font:800 28px/1.05 "Red Hat Display",sans-serif;margin:0}
 .title-row span{color:var(--mute)}
@@ -436,6 +438,10 @@ function catCard(c) {
       <button class="act" data-open="${c.id}">${open ? "Згорнути" : "Налаштувати"}</button>
       <button class="act warn${armedCat === c.id ? " armed" : ""}" data-delcat="${c.id}">${armedCat === c.id ? "Точно видалити?" : "Видалити"}</button></div>
     <div class="u">${blocks} ${blocks === 1 ? "приклад" : "прикладів"} «не пересилати»${keeps ? `, ${keeps} «пересилати»` : ""} · поріг ${pct(c.threshold)}</div>
+    <div class="ctopics"><span class="u">Діє в темах:</span>${data.topics.map((t) => {
+      const on = !(c.off_topics || []).includes(t.id);
+      return `<button class="chip${on ? " sel" : ""}" data-ctopic="${c.id}" data-tid="${t.id}" data-on="${on ? 0 : 1}" aria-pressed="${on}" title="${on ? "Натисни, щоб вимкнути в цій темі" : "Натисни, щоб увімкнути в цій темі"}">${esc(t.name)}</button>`;
+    }).join("")}</div>
     ${open ? `
       <label class="fthr">Поріг схожості<input type="range" data-thr="${c.id}" min="0.5" max="0.95" step="0.01" value="${c.threshold}"><b id="thrV${c.id}">${pct(c.threshold)}</b></label>
       <div class="sub">Приклади. Чим більше різних прикладів, тим точніше. «Пересилати» вчить категорію, що схоже, але важливе, треба пропускати.</div>
@@ -558,6 +564,11 @@ async function onSpecialClick(e) {
     $("allowIn").blur(); await call("/ads", { allow: v.startsWith("@") ? v.toLowerCase() : v }, `${v} більше не вважається рекламою`); render();
   }
   else if ((b = t("[data-open]"))) { const id = Number(b.dataset.open); openCat = openCat === id ? null : id; if (openCat) { delete previews[id]; loadPreview(id); } render(); }
+  else if ((b = t("[data-ctopic]"))) {
+    const id = Number(b.dataset.ctopic), on = b.dataset.on === "1", name = b.textContent;
+    await call("/categories/topic", { id, topic_id: Number(b.dataset.tid), on }, on ? `Тепер діє в темі «${name}»` : `У темі «${name}» більше не діє`);
+    if (openCat === id) { delete previews[id]; loadPreview(id); } render();
+  }
   else if ((b = t("[data-delcat]"))) {
     const id = Number(b.dataset.delcat);
     if (armedCat !== id) { armedCat = id; render(); return; }

@@ -251,6 +251,11 @@ def make_app(d: Deps, token: str) -> web.Application:
                                 float(body["threshold"]) if "threshold" in body else None)
         return web.json_response(filters_state())
 
+    async def category_topic(request):
+        body = await request.json()
+        d.dedup.set_category_topic(int(body["id"]), int(body["topic_id"]), bool(body["on"]))
+        return web.json_response(filters_state())
+
     async def delete_category(request):
         d.dedup.delete_category(int((await request.json())["id"]))
         return web.json_response(filters_state())
@@ -424,6 +429,7 @@ def make_app(d: Deps, token: str) -> web.Application:
         web.get("/categories/preview", preview),
         web.post("/categories/update", update_category),
         web.post("/categories/delete", delete_category),
+        web.post("/categories/topic", category_topic),
         web.post("/keywords", add_keyword),
         web.post("/keywords/delete", delete_keyword),
     ])
