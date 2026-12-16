@@ -3,8 +3,9 @@ import Foundation
 /// Where the aggregator lives and the token for its API. Stored in UserDefaults.
 enum Settings {
     private static let d = UserDefaults.standard
-    static let localTokenFile = NSString(string: "~/PycharmProjects/telegram-news-aggregator/.api_token")
-        .expandingTildeInPath
+    /// The repo the app was built from (build.sh writes it into Info.plist).
+    static let localTokenFile = ((Bundle.main.object(forInfoDictionaryKey: "NewsAggRepo") as? String) ?? "")
+        + "/.api_token"
 
     /// SSH host (an alias from ~/.ssh/config or user@address). When set, the app reaches
     /// the API through an SSH tunnel and the server never exposes it to the network.

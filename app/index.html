@@ -4,8 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Агрегатор новин</title>
-<meta name="claude:search" content="A desktop control panel for a personal Telegram news aggregator. You search your channels and groups by name, assign each to a topic group such as News, Memes or Crypto, create or delete topics, and watch recent forwards. Dark navy interface with a topic sidebar, a searchable source list and an activity feed, like a feed reader's settings screen.">
-<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -239,12 +237,10 @@ new MutationObserver(() => document.querySelectorAll('input[type="range"]').forE
   .observe(document.documentElement, { childList: true, subtree: true });
 document.querySelectorAll('input[type="range"]').forEach(enhanceRange);
 {
-const DIR = "~/PycharmProjects/telegram-news-aggregator";
-const AGENT = "com.newsagg.aggregator";
 const COLORS = ["#4fc1c6", "#f7e463", "#e8452c", "#9fb0ff", "#7ee08a", "#ff9ecb"];
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let desktop = null, token = "", data = null, filter = "all", kind = "", confirmDel = false, timer = null, armedLeave = null;
+let token = "", data = null, filter = "all", kind = "", confirmDel = false, timer = null, armedLeave = null;
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -267,72 +263,27 @@ function gate(text, btnLabel, onClick) {
   if (btnLabel) { b.textContent = btnLabel; b.onclick = onClick; }
 }
 
-function drawIcon() {
-  const c = document.createElement("canvas"); c.width = c.height = 256;
-  const g = c.getContext("2d");
-  g.fillStyle = "#0b1433"; g.beginPath(); g.roundRect(8, 8, 240, 240, 56); g.fill();
-  const lines = [["#4fc1c6", 70], ["#f7e463", 108], ["#e8452c", 146], ["#9fb0ff", 184]];
-  g.lineWidth = 16; g.lineCap = "round";
-  for (const [col, y] of lines) {
-    g.strokeStyle = col; g.beginPath(); g.moveTo(52, y);
-    g.bezierCurveTo(120, y, 130, 128, 168, 128); g.stroke();
-  }
-  g.strokeStyle = "#eef1ff"; g.beginPath(); g.moveTo(168, 128); g.lineTo(208, 128); g.stroke();
-  return c.toDataURL("image/png");
-}
-
-async function sh(cmd, input) {
-  return desktop.childProcess.exec(cmd, { timeout: 30000, input });
-}
-// Native app: the page is served by the aggregator itself and the app injects
-// window.NEWSAGG = {token}, so plain fetch works. Claude desktop app: curl via exec.
-if (!window.NEWSAGG && sessionStorage.getItem("newsaggToken")) window.NEWSAGG = { token: sessionStorage.getItem("newsaggToken") };  // plain browser
-const WEB = Boolean(window.NEWSAGG?.token);
+// The page is served by the aggregator; the menu bar app injects window.NEWSAGG = {token}.
+// In a plain browser put the token in sessionStorage "newsaggToken".
+if (!window.NEWSAGG && sessionStorage.getItem("newsaggToken")) window.NEWSAGG = { token: sessionStorage.getItem("newsaggToken") };
 async function api(path, body) {
   if (!/^[\w\/?=&.-]*$/.test(path)) throw new Error("bad path");
-  if (WEB) {
-    let r;
-    try {
-      r = await fetch(path, body
-        ? { method: "POST", headers: { "X-Token": token, "Content-Type": "application/json" }, body: JSON.stringify(body) }
-        : { headers: { "X-Token": token } });
-    } catch { throw new Error("offline"); }
-    const j = await r.json().catch(() => { throw new Error("offline"); });
-    if (j.error) throw new Error(j.error);
-    return j;
-  }
-  // Quoted: zsh treats an unquoted "?" as a glob and fails before curl runs.
-  const base = `curl -s -m 25 -H 'X-Token: ${token}' 'http://127.0.0.1:8765${path}'`;
-  const r = body
-    ? await sh(`${base} -X POST -H 'Content-Type: application/json' --data-binary @-`, JSON.stringify(body))
-    : await sh(base);
-  if (r.code !== 0 || !r.stdout) throw new Error("offline");
-  const j = JSON.parse(r.stdout);
+  let r;
+  try {
+    r = await fetch(path, body
+      ? { method: "POST", headers: { "X-Token": token, "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      : { headers: { "X-Token": token } });
+  } catch { throw new Error("offline"); }
+  const j = await r.json().catch(() => { throw new Error("offline"); });
   if (j.error) throw new Error(j.error);
   return j;
 }
 
-async function readToken() {
-  const t = (await desktop.fs.readFile(`${DIR}/.api_token`, "utf8")).trim();
-  if (!/^[\w-]+$/.test(t)) throw new Error("bad token");
-  token = t;
-}
-
 async function ensureRunning() {
-  if (WEB) {
-    for (let i = 0; i < 20; i++) {
-      try { await api("/health"); return true; } catch {}
-      loading("Чекаю на агрегатор…", "Він перезапускається або сервер недоступний.");
-      await new Promise((r) => setTimeout(r, 1500));
-    }
-    return false;
-  }
-  try { await readToken(); await api("/state"); return true; } catch {}
-  loading("Запускаю агрегатор…", "Зазвичай це 10–20 секунд.");
-  await sh(`launchctl print gui/$(id -u)/${AGENT} >/dev/null 2>&1 || launchctl load ~/Library/LaunchAgents/${AGENT}.plist; launchctl kickstart gui/$(id -u)/${AGENT}`);
   for (let i = 0; i < 20; i++) {
+    try { await api("/health"); return true; } catch {}
+    loading("Чекаю на агрегатор…", "Він перезапускається або сервер недоступний.");
     await new Promise((r) => setTimeout(r, 1500));
-    try { await readToken(); await api("/state"); return true; } catch {}
   }
   return false;
 }
@@ -743,10 +694,8 @@ function bind() {
 async function start() {
   loading("Підключаюсь до агрегатора…");
   if (!(await ensureRunning())) {
-    const log = WEB ? { stdout: "Сервер недоступний. Перевір інтернет: застосунок сам перепідключиться." }
-      : await sh(`tail -5 ${DIR}/aggregator.log`).catch(() => ({ stdout: "" }));
-    setStatus(false, "Не запустився");
-    gate("Агрегатор не запустився. Останні рядки журналу:\n" + log.stdout, "Спробувати ще", start);
+    setStatus(false, "Недоступний");
+    gate("Сервер недоступний. Перевір інтернет: застосунок сам перепідключиться.", "Спробувати ще", start);
     return;
   }
   loading("Завантажую канали…", "Читаю список твоїх каналів і груп.");
@@ -756,49 +705,15 @@ async function start() {
 }
 
 async function boot() {
-  if (WEB) {
-    token = window.NEWSAGG.token;
-    document.body.classList.add("web");
-    bind();
-    return start();
-  }
-  desktop = await claude.use("desktop");
-  if (!desktop?.fs) {
-    const state = await desktop?.install.state();
-    const open = state === "installed" && desktop.install.open;
-    if (open || state === "available") {
-      gate("Це застосунок для Mac: він керує агрегатором на твоєму комп’ютері.", open ? "Відкрити застосунок" : "Встановити як застосунок",
-        () => desktop.install[open ? "open" : "request"]().catch(console.error));
-    } else {
-      gate("Працює лише як застосунок на Mac. Встанови його з застосунку Claude для комп’ютера.");
-    }
+  if (!window.NEWSAGG?.token) {
+    gate("Відкрий адмінку із застосунку в рядку меню.");
     setStatus(false, "Не підключено");
     return;
   }
-  desktop.app.dock.setIcon(drawIcon()).catch(console.error);
-  desktop.window.setOptions({ titleBarStyle: "hiddenInset", dragHeight: 56, width: 1180, height: 760, minWidth: 760, minHeight: 480 }).catch(console.error);
+  token = window.NEWSAGG.token;
+  document.body.classList.add("web");
   bind();
-  return checkAccess();
-}
-
-async function checkAccess() {
-  // Right after launch the state reads "unavailable" until Claude knows the version: wait, don't ask.
-  loading("Перевіряю доступ…");
-  let perm = "unavailable";
-  for (let i = 0; i < 10; i++) {
-    perm = await desktop.permissions.state("full-access").catch(() => "unavailable");
-    if (perm !== "unavailable") break;
-    await new Promise((r) => setTimeout(r, 700));
-  }
-  if (perm === "granted") return start();
-  gate("Застосунку потрібен доступ до файлів і команд, щоб запускати агрегатор і читати його ключ.",
-    perm === "denied" ? "Відкрити дозволи" : "Дозволити доступ",
-    async () => {
-      if (perm === "denied") await desktop.permissions.manage().catch(console.error);
-      loading("Чекаю на дозвіл…");
-      const s = await desktop.permissions.request(["full-access"]).catch(() => ({}));
-      if (s["full-access"] === "granted") start(); else checkAccess();
-    });
+  return start();
 }
 boot().catch((e) => gate("Помилка: " + e.message));
 }
