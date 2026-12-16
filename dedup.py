@@ -30,7 +30,7 @@ MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 WINDOW = 48 * 3600          # compare with posts from the last 48 hours
 KEEP_POSTS = 7 * 24 * 3600  # the app's post list and filter previews look back a week
 MIN_TEXT = 40               # shorter texts are too vague to call duplicates
-MIN_EMBED = 12              # but short ones ("Відбій тривоги") still work for filters
+MIN_LETTERS = 4             # but short ones ("🔴 ТРИВОГА!") still work for filters
 IMAGE_MAX_DISTANCE = 6      # Hamming distance between 64-bit perceptual hashes
 MODES = ("off", "shadow", "on")
 DEFAULT_MODE = "shadow"
@@ -159,7 +159,7 @@ class Dedup:
                 await asyncio.wait_for(self.model_loaded.wait(), 180)
             except asyncio.TimeoutError:
                 pass
-        if self.model is None or len(text) < MIN_EMBED:
+        if self.model is None or sum(c.isalpha() for c in text) < MIN_LETTERS:
             return None
         vec = await asyncio.get_running_loop().run_in_executor(
             None, lambda: next(iter(self.model.embed([text[:2000]]))))
