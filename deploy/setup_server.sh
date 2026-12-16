@@ -5,8 +5,8 @@ set -euo pipefail
 cd /home/ubuntu/newsagg
 
 echo "== packages"
-sudo apt-get update -qq
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv python3-dev sqlite3 iptables-persistent
+sudo apt-get -o DPkg::Lock::Timeout=600 update -qq
+sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -qq python3-venv python3-dev sqlite3 iptables-persistent
 
 echo "== tailscale"
 if ! command -v tailscale >/dev/null; then
