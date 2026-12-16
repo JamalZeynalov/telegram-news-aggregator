@@ -1,0 +1,14 @@
+# secrets
+.env
+*.session
+*.session-journal
+# local data
+aggregator.db
+aggregator.log
+# python
+.venv/
+__pycache__/
+*.pyc
+# ide
+.idea/
+.DS_Store
