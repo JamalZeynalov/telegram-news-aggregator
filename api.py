@@ -18,6 +18,7 @@ POST /categories/update {"id", "name"?, "threshold"?}
 POST /categories/delete {"id"}
 POST /keywords         {"text"}      POST /keywords/delete {"id"}
 POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99}
+POST /ads              {"enabled"?: bool, "allow"?: "@name", "disallow"?: "@name"}   the ad filter
 GET  /topics/photo?id=  {"photo": data URL | null}   the group's current picture
 POST /topics/photo     {"id", "image": data URL}   set the group's picture
 """
@@ -147,8 +148,28 @@ def make_app(d: Deps, token: str) -> web.Application:
             d.store.set_setting("dedup_threshold", str(min(0.99, max(0.5, float(body["threshold"])))))
         return web.json_response(dedup_state())
 
+    def ads_state() -> dict:
+        allowed = sorted(filter(None, (d.store.get_setting("ads_allowed") or "").split(",")))
+        return {"enabled": (d.store.get_setting("ads_filter") or "on") == "on", "allowed": allowed}
+
+    def allow_ads(targets) -> None:
+        allowed = set(filter(None, (d.store.get_setting("ads_allowed") or "").split(",")))
+        d.store.set_setting("ads_allowed", ",".join(sorted(allowed | set(targets))))
+
     def filters_state() -> dict:
-        return {"categories": d.dedup.categories(), "keywords": d.dedup.keywords()}
+        return {"categories": d.dedup.categories(), "keywords": d.dedup.keywords(), "ads": ads_state()}
+
+    async def set_ads(request):
+        body = await request.json()
+        if "enabled" in body:
+            d.store.set_setting("ads_filter", "on" if body["enabled"] else "off")
+        if body.get("allow"):
+            allow_ads([str(body["allow"]).strip()])
+        if body.get("disallow"):
+            allowed = set(filter(None, (d.store.get_setting("ads_allowed") or "").split(",")))
+            allowed.discard(str(body["disallow"]))
+            d.store.set_setting("ads_allowed", ",".join(sorted(allowed)))
+        return web.json_response(filters_state())
 
     async def posts(request):
         topic = request.query.get("topic")
@@ -194,6 +215,8 @@ def make_app(d: Deps, token: str) -> web.Application:
         try:
             if post["filter_cat"] and post["text"]:
                 await d.dedup.add_example(post["filter_cat"], "keep", post["text"])
+            if post["ad_targets"]:  # not an ad: never flag these links again
+                allow_ads(post["ad_targets"].split(","))
             fwd = await d.reforward(post)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
@@ -375,6 +398,7 @@ def make_app(d: Deps, token: str) -> web.Application:
         web.post("/hide", hide),
         web.post("/leave", leave),
         web.post("/dedup", set_dedup),
+        web.post("/ads", set_ads),
         web.post("/mute", mute),
         web.get("/posts", posts),
         web.post("/posts/keep", keep_post),

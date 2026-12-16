@@ -26,6 +26,7 @@ from telethon.tl.types import (
     Channel, ChatAdminRights, InputNotifyPeer, InputPeerNotifySettings, PeerChannel,
 )
 
+import ads
 import api
 import bot_admin
 import dedup as dd
@@ -72,6 +73,44 @@ async def copy_as_text(target: int, chat, messages):
     return await bot.send_message(target, body[:4096], link_preview=False)
 
 
+footers = ads.Footers()
+footers_tried: set[int] = set()
+
+
+def ads_enabled() -> bool:
+    return (store.get_setting("ads_filter") or "on") == "on"
+
+
+def ads_allowed() -> set[str]:
+    return set(filter(None, (store.get_setting("ads_allowed") or "").split(",")))
+
+
+async def learn_footer(chat) -> None:
+    """First post from a source this run: learn its signature from recent history."""
+    footers_tried.add(chat.id)
+    own = getattr(chat, "username", None)
+    groups: dict = {}
+    async for m in client.iter_messages(chat, limit=40):
+        groups.setdefault(m.grouped_id or ("s", m.id), []).append(m)
+    for msgs in reversed(list(groups.values())):
+        if any(m.message for m in msgs):
+            footers.learn(chat.id, ads.features(msgs, own))
+
+
+async def ad_verdict(chat, messages) -> "ads.Verdict | None":
+    if not ads_enabled():
+        return None
+    if not footers.known(chat.id) and chat.id not in footers_tried:
+        try:
+            await learn_footer(chat)
+        except Exception:
+            log.exception("could not learn the footer of %s", chat.id)
+    feats = ads.features(messages, getattr(chat, "username", None))
+    verdict = ads.check(feats, footers.footer(chat.id), ads_allowed())
+    footers.learn(chat.id, feats)
+    return verdict if verdict.is_ad else None
+
+
 def dedup_settings() -> tuple[str, float]:
     mode = store.get_setting("dedup_mode") or dd.DEFAULT_MODE
     threshold = float(store.get_setting("dedup_threshold") or dd.DEFAULT_THRESHOLD)
@@ -114,10 +153,15 @@ async def deliver(topic: Topic, chat, messages) -> None:
     raw_text = "\n".join(m.message for m in messages if m.message)
     mode, threshold = dedup_settings()
     sig = dd.Signature(text="")
-    match = blocked = None
+    match = blocked = ad = None
+    try:
+        ad = await ad_verdict(chat, messages)
+    except Exception:
+        log.exception("ad check failed")
+    blocked = (f"реклама: {ad.summary()}", None, None) if ad else None
     try:
         sig = await dedup.signature(client, messages)
-        blocked = dedup.check_filters(raw_text, sig)
+        blocked = blocked or dedup.check_filters(raw_text, sig)
         if not blocked and mode != "off":
             match = dedup.find(topic.id, chat.id, sig, threshold)
     except Exception:
@@ -140,7 +184,8 @@ async def deliver(topic: Topic, chat, messages) -> None:
                        src_msgs=",".join(str(m.id) for m in messages),
                        filter_cat=blocked[2] if blocked else None,
                        dup_of=match.post_id if match else None,
-                       score=blocked[1] if blocked else match.score if match else None)
+                       score=blocked[1] if blocked else match.score if match else None,
+                       ad_targets=",".join(sorted(ad.targets)) if ad else None)
     except Exception:
         log.exception("could not store the post")
 

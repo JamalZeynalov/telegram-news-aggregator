@@ -120,7 +120,8 @@ class Dedup:
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(posts)")}
         for col, decl in (("text", "TEXT"), ("status", "TEXT NOT NULL DEFAULT 'sent'"),
                           ("reason", "TEXT"), ("src_msgs", "TEXT"), ("filter_cat", "INTEGER"),
-                          ("dup_of", "INTEGER"), ("score", "REAL")):
+                          ("dup_of", "INTEGER"), ("score", "REAL"),
+                          ("ad_targets", "TEXT")):  # set (maybe "") when the ad filter stopped it
             if col not in cols:
                 self.db.execute(f"ALTER TABLE posts ADD COLUMN {col} {decl}")
         self.migrate_old_filters()
@@ -200,17 +201,18 @@ class Dedup:
                  fwd_chat: int, fwd_msg: int, sig: Signature, raw_text: str = "",
                  status: str = "sent", reason: str | None = None,
                  src_msgs: str = "", filter_cat: int | None = None,
-                 dup_of: int | None = None, score: float | None = None) -> None:
+                 dup_of: int | None = None, score: float | None = None,
+                 ad_targets: str | None = None) -> None:
         # SQLite INTEGER is signed 64-bit: store the hash as signed.
         ph = None if sig.phash is None else (sig.phash - 2**64 if sig.phash >= 2**63 else sig.phash)
         self.db.execute(
             """INSERT INTO posts (topic_id, ts, source_id, source_title, source_link,
                                   fwd_chat, fwd_msg, vector, phash, text, status, reason,
-                                  src_msgs, filter_cat, dup_of, score)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                  src_msgs, filter_cat, dup_of, score, ad_targets)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (topic_id, time.time(), source_id, source_title, source_link, fwd_chat, fwd_msg,
              None if sig.vector is None else sig.vector.tobytes(), ph, raw_text[:1500],
-             status, reason, src_msgs, filter_cat, dup_of, score),
+             status, reason, src_msgs, filter_cat, dup_of, score, ad_targets),
         )
         self.db.execute("DELETE FROM posts WHERE ts<?", (time.time() - KEEP_POSTS,))
         self.db.commit()
@@ -353,22 +355,22 @@ class Dedup:
     def recent_posts(self, topic_id: int | None = None, limit: int = 300) -> list[dict]:
         rows = self.db.execute(
             """SELECT p.id, p.ts, p.topic_id, t.name, p.source_title, p.source_link, p.fwd_chat,
-                      p.fwd_msg, p.text, p.status, p.reason, p.filter_cat, p.dup_of, p.score
+                      p.fwd_msg, p.text, p.status, p.reason, p.filter_cat, p.dup_of, p.score, p.ad_targets
                FROM posts p LEFT JOIN topics t ON t.id = p.topic_id
                WHERE (? IS NULL OR p.topic_id = ?)
                ORDER BY p.ts DESC LIMIT ?""", (topic_id, topic_id, limit)).fetchall()
         return [{"id": i, "t": ts, "topic_id": tid, "topic": tn, "source": src, "source_link": sl,
                  "group_chat": fc, "group_msg": fm, "text": tx or "", "status": st, "reason": rs,
-                 "filter_cat": fcat, "dup_of": dof, "score": sc}
-                for i, ts, tid, tn, src, sl, fc, fm, tx, st, rs, fcat, dof, sc in rows]
+                 "filter_cat": fcat, "dup_of": dof, "score": sc, "ad": ad is not None}
+                for i, ts, tid, tn, src, sl, fc, fm, tx, st, rs, fcat, dof, sc, ad in rows]
 
     def post(self, post_id: int) -> dict | None:
         row = self.db.execute(
-            "SELECT text, topic_id, source_id, src_msgs, filter_cat FROM posts WHERE id=?",
+            "SELECT text, topic_id, source_id, src_msgs, filter_cat, ad_targets FROM posts WHERE id=?",
             (post_id,)).fetchone()
         if not row:
             return None
-        return dict(zip(("text", "topic_id", "source_id", "src_msgs", "filter_cat"), row))
+        return dict(zip(("text", "topic_id", "source_id", "src_msgs", "filter_cat", "ad_targets"), row))
 
     def mark_sent(self, post_id: int, fwd_msg: int) -> None:
         self.db.execute("UPDATE posts SET status='sent', reason='переслано вручну', fwd_msg=? WHERE id=?",

@@ -454,6 +454,19 @@ function catCard(c) {
   </div>`;
 }
 
+function adsCard() {
+  const a = pdata.ads || { enabled: true, allowed: [] };
+  const caught = pdata.posts.filter((p) => p.ad && p.status === "filtered").length;
+  return `<div class="cat">
+    <div class="head"><h3>📢 Реклама</h3><span class="u">${a.enabled ? `зупинила ${caught} за тиждень` : "вимкнено"}</span>
+      <button class="act${a.enabled ? "" : " warn"}" data-ads="${a.enabled ? "off" : "on"}">${a.enabled ? "Вимкнути" : "Увімкнути"}</button></div>
+    <div class="u">Без ШІ: дивиться, куди ведуть посилання. Новини посилаються на конкретний пост чи статтю, а реклама кличе в чужий канал чи бота («t.me/канал», «@канал», запрошення), має мало тексту навколо посилання, слова на кшталт «розіграш», «промокод», «підписуйся» або кнопки. Підпис самого каналу (його «Підписатися» в кожному пості) не рахується.</div>
+    <div class="sub">Не реклама: ці канали й посилання завжди пропускаються. Сюди потрапляє все, на чому ти натиснув «✅ Це важливе».</div>
+    ${a.allowed.map((t) => `<div class="ex"><span class="pol keep">не реклама</span><span class="t">${esc(t)}</span><button class="x" data-unallow="${esc(t)}" aria-label="Прибрати виняток">✕</button></div>`).join("") || `<div class="u">Поки порожньо.</div>`}
+    <div class="picker"><input type="text" id="allowIn" placeholder="@канал, якому можна згадувати інших" aria-label="Новий виняток"><button class="act" data-allow>Додати</button></div>
+  </div>`;
+}
+
 function renderDups(v, q) {
   const byId = new Map(pdata.posts.map((p) => [p.id, p]));
   const groups = new Map();
@@ -508,6 +521,7 @@ function renderSpecial(q, topic) {
   }
   $("viewCount").textContent = `${pdata.categories.length} категорій`;
   v.innerHTML = `<p class="note">Категорія вчиться на прикладах: пост не пересилається, якщо він схожий на приклад «не пересилати» не менше, ніж на поріг, і при цьому не ближчий до прикладу «пересилати». Порівнюється зміст, а не слова, тож працює і з іншими формулюваннями, і російською. Найпростіше додавати приклади прямо зі сторінки постів.</p>
+    ${adsCard()}
     ${pdata.categories.map(catCard).join("")}
     <div class="newcat"><div class="sub" style="margin-top:0">Нова категорія</div>
       <div class="picker" style="border:0;margin:0;padding:0"><input type="text" id="ncName" placeholder="Назва, напр. «Тривоги»" aria-label="Назва категорії" style="flex:0 1 220px">
@@ -521,7 +535,7 @@ function renderSpecial(q, topic) {
 async function call(path, body, okMsg) {
   try {
     const r = await api(path, body);
-    if (r.categories) { pdata.categories = r.categories; pdata.keywords = r.keywords; }
+    if (r.categories) { pdata.categories = r.categories; pdata.keywords = r.keywords; if (r.ads) pdata.ads = r.ads; }
     if (okMsg) toast(typeof okMsg === "function" ? okMsg(r) : okMsg);
     return r;
   } catch (err) { toast("Не вдалося: " + err.message); return null; }
@@ -540,7 +554,15 @@ async function onSpecialClick(e) {
     await call("/examples", { category: name, post_id: Number(b.dataset.newcat) }, (r) => `Категорію «${name}» створено. ` + stopMsg(r)); loadPosts();
   }
   else if ((b = t("[data-keep]"))) { b.disabled = true; const kp = pdata.posts.find((p) => p.id === Number(b.dataset.keep));
-    await call("/posts/keep", { post_id: Number(b.dataset.keep) }, kp?.status === "dup" ? "Переслано в групу" : "Переслано. Категорія запам’ятала виняток"); loadPosts(); }
+    await call("/posts/keep", { post_id: Number(b.dataset.keep) }, kp?.status === "dup" ? "Переслано в групу" : kp?.ad ? "Переслано. Ці посилання більше не вважатимуться рекламою" : "Переслано. Категорія запам’ятала виняток"); loadPosts(); }
+  else if ((b = t("[data-ads]"))) { await call("/ads", { enabled: b.dataset.ads === "on" }, b.dataset.ads === "on" ? "Фільтр реклами увімкнено" : "Фільтр реклами вимкнено"); render(); }
+  else if ((b = t("[data-unallow]"))) { await call("/ads", { disallow: b.dataset.unallow }, "Виняток прибрано"); render(); }
+  else if (t("[data-allow]")) {
+    let v = $("allowIn").value.trim(); if (!v) return;
+    const m = v.match(/t\.me\/(\+?[\w-]+)/); if (m) v = m[1];
+    if (!v.startsWith("+") && !v.startsWith("@")) v = "@" + v;
+    $("allowIn").blur(); await call("/ads", { allow: v.startsWith("@") ? v.toLowerCase() : v }, `${v} більше не вважається рекламою`); render();
+  }
   else if ((b = t("[data-open]"))) { const id = Number(b.dataset.open); openCat = openCat === id ? null : id; if (openCat) { delete previews[id]; loadPreview(id); } render(); }
   else if ((b = t("[data-delcat]"))) {
     const id = Number(b.dataset.delcat);
