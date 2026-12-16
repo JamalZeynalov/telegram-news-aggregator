@@ -1,7 +1,7 @@
 [Unit]
 Description=Telegram news aggregator
 Wants=network-online.target
-After=network-online.target tailscaled.service
+After=network-online.target
 
 [Service]
 User=ubuntu

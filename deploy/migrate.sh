@@ -24,6 +24,5 @@ rm -f /tmp/newsagg-host
 echo "== start on the server"
 ssh "$HOST" "sudo systemctl start newsagg && sleep 20 && tail -5 newsagg/aggregator.log"
 echo
-echo "Server API: http://$(ssh "$HOST" "tailscale ip -4"):8765"
-echo "Put that address into the menu bar app: Сервер і токен…"
+echo "In the menu bar app: Сервер і токен… → SSH-хост: $HOST"
 echo "Rollback: ssh $HOST sudo systemctl stop newsagg; copy the files back; launchctl load ~/Library/LaunchAgents/$AGENT.plist"

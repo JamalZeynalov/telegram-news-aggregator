@@ -416,7 +416,7 @@ def make_app(d: Deps, token: str) -> web.Application:
 async def start(d: Deps, token: str) -> web.AppRunner:
     runner = web.AppRunner(make_app(d, token), access_log=None)
     await runner.setup()
-    # API_HOST: 127.0.0.1 on the Mac; the Tailscale address (100.x) on the server.
+    # API_HOST: always 127.0.0.1. The Mac app reaches the server through an SSH tunnel.
     host = os.environ.get("API_HOST", "127.0.0.1")
     await web.TCPSite(runner, host, PORT).start()
     log.info("API on http://%s:%s", host, PORT)

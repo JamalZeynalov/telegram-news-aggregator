@@ -6,6 +6,7 @@ import UserNotifications
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
     private let admin = AdminWindow()
+    private let tunnel = Tunnel()
     private var health: Health?
     private var lastError: String?
     private var downSince: Date?
@@ -20,8 +21,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         setIcon(ok: nil)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+        tunnel.start()
+        // After sleep the old TCP connection is dead: reconnect right away instead of waiting for keepalive.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.tunnel.restart()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self?.poll() }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.poll() }
-        poll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.poll() }
+    }
+
+    func applicationWillTerminate(_ note: Notification) {
+        tunnel.stop()
     }
 
     // MARK: status
@@ -35,7 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 notifiedDown = false
             } catch {
                 health = nil
-                lastError = error.localizedDescription
+                lastError = tunnel.lastError ?? error.localizedDescription
+                if !Settings.sshHost.isEmpty && !tunnel.isRunning { tunnel.start() }
                 if downSince == nil { downSince = Date() }
                 if let since = downSince, Date().timeIntervalSince(since) > 300, !notifiedDown {
                     notifiedDown = true
@@ -145,25 +157,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = "Сервер агрегатора"
-        a.informativeText = "Адреса API (на Маку — http://127.0.0.1:8765, на сервері — http://<адреса Tailscale>:8765) і токен із файлу .api_token."
-        let url = NSTextField(string: Settings.serverURL.absoluteString)
+        a.informativeText = "SSH-хост сервера (псевдонім з ~/.ssh/config або ubuntu@адреса) — застосунок сам тримає тунель. Порожньо — агрегатор на цьому Маку, тоді потрібна адреса API. Токен — з файлу .api_token."
+        let host = NSTextField(string: Settings.sshHost)
+        let url = NSTextField(string: Settings.directURL.absoluteString)
         let token = NSSecureTextField(string: Settings.token)
-        url.placeholderString = "http://100.x.y.z:8765"
+        host.placeholderString = "SSH-хост, напр. newsagg"
+        url.placeholderString = "без SSH: http://127.0.0.1:8765"
         token.placeholderString = "токен"
-        let stack = NSStackView(views: [url, token])
+        let stack = NSStackView(views: [host, url, token])
         stack.orientation = .vertical
-        stack.frame = NSRect(x: 0, y: 0, width: 360, height: 54)
-        url.frame.size.width = 360
-        token.frame.size.width = 360
+        stack.frame = NSRect(x: 0, y: 0, width: 360, height: 84)
+        for f in [host, url, token] { f.frame.size.width = 360 }
         a.accessoryView = stack
         a.addButton(withTitle: "Зберегти")
         a.addButton(withTitle: "Скасувати")
         guard a.runModal() == .alertFirstButtonReturn,
               let u = URL(string: url.stringValue.trimmingCharacters(in: .whitespaces)), u.scheme != nil else { return }
-        Settings.serverURL = u
+        Settings.directURL = u
+        Settings.sshHost = host.stringValue
         Settings.token = token.stringValue
-        admin.reload()
-        poll()
+        if Settings.sshHost.isEmpty { tunnel.stop() } else { tunnel.restart() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.admin.reload()
+            self?.poll()
+        }
     }
 
     @objc private func toggleLogin() {

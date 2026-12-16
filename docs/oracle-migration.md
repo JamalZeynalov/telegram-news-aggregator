@@ -10,9 +10,9 @@ Mac лишається лише адмінкою: застосунок з іко
                          ├─ systemd: newsagg.service  (aggregator.py: акаунт + бот + API)
                          ├─ aggregator.db, account.session, bot.session, .env, .api_token
                          ├─ .models/  (fastembed, ~220 МБ)
-                         └─ Tailscale  100.x.y.z:8765  (API видно лише в твоїй мережі)
+                         └─ SSH-тунель → 127.0.0.1:8765 на сервері (API не видно з інтернету)
                                    ▲
-                       Tailscale (WireGuard, безкоштовно)
+                       SSH (ключ newsagg_ed25519, лише на твоєму Маку)
                                    │
  Mac ── застосунок «Агрегатор новин»
         ├─ іконка в рядку меню: статус, швидкі дії
@@ -28,10 +28,10 @@ Mac лишається лише адмінкою: застосунок з іко
 |---|---|---|
 | Машина | VM.Standard.A1.Flex, 2 OCPU / 12 ГБ, Ubuntu 24.04 | Always Free дає до 4 OCPU / 24 ГБ; 2/12 з запасом |
 | Запуск | systemd, `Restart=always` | Простіше за Docker: один процес, без образів. Docker можна додати пізніше |
-| Мережа | Tailscale; API слухає лише 100.x адресу | З інтернету відкритий тільки SSH (або взагалі нічого, з Tailscale SSH) |
+| Мережа | API слухає лише 127.0.0.1; застосунок тримає SSH-тунель і сам перепідключається | З інтернету відкритий тільки SSH, вхід лише за ключем |
 | Доступ | токен `.api_token`, як зараз | Подвійний захист: мережа + токен |
 | Оновлення коду | `./deploy.sh` на Маку: git push → ssh → git pull → pip install → restart | Одна команда |
-| Резервні копії | Щоночі `sqlite3 .backup` + сесії → Mac через Tailscale (rsync, launchd) | Безкоштовно; сесії не залишають твоїх пристроїв |
+| Резервні копії | Щоночі `sqlite3 .backup` + сесії → Mac через SSH (launchd) | Безкоштовно; сесії не залишають твоїх пристроїв |
 
 ### Підводні камені Oracle
 1. **«Out of capacity»** під час створення ARM-машини: популярні регіони часто зайняті. Рішення: інший availability domain, або регіон Frankfurt/Amsterdam/Stockholm, або повторити пізніше.
@@ -61,7 +61,7 @@ Mac лишається лише адмінкою: застосунок з іко
 - Адмінка — та сама сторінка, яку тепер віддає сам агрегатор (`GET /`), у вікні WKWebView;
   токен підставляється в сторінку як `window.NEWSAGG`.
 - Сповіщення macOS, якщо агрегатор недоступний понад 5 хв.
-- Після переїзду: меню → «Сервер і токен…» → `http://<Tailscale IP>:8765`.
+- Після переїзду: меню → «Сервер і токен…» → SSH-хост `newsagg`.
 
 API: `GET /` (сторінка), `GET /health`, `GET /logs`, `POST /restart`; адреса з `API_HOST` у `.env`.
 
@@ -71,8 +71,8 @@ API: `GET /` (сторінка), `GET /health`, `GET /logs`, `POST /restart`; а
 |---|---|---|---|
 | 1 | ти | Реєстрація в Oracle Cloud, Pay-As-You-Go, бюджет-сповіщення | 20 хв |
 | 2 | ти | VM.Standard.A1.Flex (2 OCPU / 12 ГБ), Ubuntu 24.04, SSH-ключ `newsagg-oracle-key.pub` з робочого столу; дати мені публічний IP | 10 хв |
-| 3 | ти | Tailscale на Маку: встановити, увійти | 5 хв |
-| 4 | я | `~/.ssh/config` → хост `newsagg`; `deploy/deploy.sh --setup` (Python, Tailscale, firewall, systemd). Посилання входу Tailscale для сервера відкриваєш ти | 15 хв |
+| 3 | — | (Tailscale більше не потрібен) | — |
+| 4 | я | `~/.ssh/config` → хост `newsagg`; `deploy/deploy.sh --setup` (Python, systemd) | 15 хв |
 | 5 | я | `deploy/migrate.sh`: зупиняє Mac-службу, копіює сесії/базу/.env, запускає на сервері | 10 хв |
 | 6 | я | Застосунок → адреса сервера; перевірка: пости йдуть, адмінка працює | 10 хв |
 | 7 | я | Нічна резервна копія (`deploy/backup.sh` через launchd) | 5 хв |
@@ -85,4 +85,4 @@ API: `GET /` (сторінка), `GET /health`, `GET /logs`, `POST /restart`; а
 ## 6. Що НЕ змінюється
 - Код агрегатора, бот, теми, фільтри, дублікати, буфер.
 - Модель дублікатів/фільтрів, тепер на сервері.
-- Безкоштовно: Oracle Always Free + Tailscale Personal.
+- Безкоштовно: Oracle Always Free.

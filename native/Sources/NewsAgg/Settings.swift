@@ -6,9 +6,22 @@ enum Settings {
     static let localTokenFile = NSString(string: "~/PycharmProjects/telegram-news-aggregator/.api_token")
         .expandingTildeInPath
 
-    static var serverURL: URL {
+    /// SSH host (an alias from ~/.ssh/config or user@address). When set, the app reaches
+    /// the API through an SSH tunnel and the server never exposes it to the network.
+    static var sshHost: String {
+        get { d.string(forKey: "sshHost") ?? "" }
+        set { d.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "sshHost") }
+    }
+
+    /// Address used when there is no tunnel (the aggregator runs on this Mac).
+    static var directURL: URL {
         get { URL(string: d.string(forKey: "serverURL") ?? "") ?? URL(string: "http://127.0.0.1:8765")! }
         set { d.set(newValue.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")), forKey: "serverURL") }
+    }
+
+    /// Where requests actually go.
+    static var serverURL: URL {
+        sshHost.isEmpty ? directURL : URL(string: "http://127.0.0.1:\(Tunnel.localPort)")!
     }
 
     /// Saved token, or on first run the one the local aggregator wrote.

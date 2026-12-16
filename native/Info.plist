@@ -13,7 +13,7 @@
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <!-- Menu bar only: no Dock icon, no app switcher entry. -->
   <key>LSUIElement</key><true/>
-  <!-- The API is plain HTTP over localhost / Tailscale (WireGuard already encrypts it). -->
+  <!-- The API is plain HTTP over localhost: to the server it goes through an SSH tunnel. -->
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 </dict>

@@ -701,7 +701,7 @@ function bind() {
 async function start() {
   loading("Підключаюсь до агрегатора…");
   if (!(await ensureRunning())) {
-    const log = WEB ? { stdout: "Сервер недоступний. Перевір, що Tailscale увімкнено." }
+    const log = WEB ? { stdout: "Сервер недоступний. Перевір інтернет: застосунок сам перепідключиться." }
       : await sh(`tail -5 ${DIR}/aggregator.log`).catch(() => ({ stdout: "" }));
     setStatus(false, "Не запустився");
     gate("Агрегатор не запустився. Останні рядки журналу:\n" + log.stdout, "Спробувати ще", start);

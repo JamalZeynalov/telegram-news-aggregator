@@ -86,7 +86,7 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate 
         let html = """
         <body style="background:#0b1433;color:#eef1ff;font:15px -apple-system;display:grid;place-items:center;height:90vh;text-align:center">
         <div><h2>Агрегатор недоступний</h2><p style="color:#9aa6d6">\(Settings.serverURL.absoluteString)<br>
-        Перевір, що сервер працює і Tailscale увімкнено.</p>
+        Перевір, що сервер працює і є інтернет. Застосунок сам перепідключається за кілька секунд.</p>
         <p style="color:#9aa6d6;font-size:12px">\(error.localizedDescription)</p></div></body>
         """
         webView.loadHTMLString(html, baseURL: nil)
