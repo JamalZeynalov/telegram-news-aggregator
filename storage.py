@@ -54,6 +54,12 @@ class Storage:
         ).fetchone()
         return Topic(*row) if row else None
 
+    def topic_by_id(self, topic_id: int) -> Topic | None:
+        row = self.db.execute(
+            "SELECT id, name, chat_id FROM topics WHERE id=?", (topic_id,)
+        ).fetchone()
+        return Topic(*row) if row else None
+
     def topics(self) -> list[tuple[Topic, int]]:
         rows = self.db.execute(
             """SELECT t.id, t.name, t.chat_id, COUNT(r.channel_id)
@@ -95,6 +101,13 @@ class Storage:
             sql += " WHERE t.id=?"
             args = (topic.id,)
         return self.db.execute(sql + " ORDER BY t.name, r.title", args).fetchall()
+
+    def channel_rows(self) -> list[tuple[int, str, str]]:
+        """(channel_id, title, topic name), sorted by title."""
+        return self.db.execute(
+            """SELECT r.channel_id, r.title, t.name FROM routes r
+               JOIN topics t ON t.id = r.topic_id ORDER BY r.title COLLATE NOCASE"""
+        ).fetchall()
 
     def routed_ids(self) -> set[int]:
         return {r[0] for r in self.db.execute("SELECT channel_id FROM routes")}

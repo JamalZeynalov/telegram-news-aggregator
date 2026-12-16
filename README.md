@@ -19,16 +19,12 @@ mutes them. You read only the topic groups.
 
 ## Managing topics
 
-On first run the script creates the chat **⚙️ Агрегатор** in your account.
-Send commands there:
+1. Create a bot with @BotFather (`/newbot`) and put its token in `.env` as `BOT_TOKEN`.
+2. Start the aggregator, open your bot, press **Start**.
+3. Use the command menu (`/menu`, `/add`, `/remove`, `/topics`, `/new Name`, `/delete`)
+   or the inline buttons. Forward any channel post to the bot to route that channel.
 
-| Command | Effect |
-|---|---|
-| `/new Name` | create a topic group |
-| `/add Name @ch1 @ch2` | route channels to a topic (or reply `/add Name` to a forwarded post) |
-| `/remove @ch` | stop aggregating a channel |
-| `/topics`, `/channels [Name]`, `/unsorted` | inspect |
-| `/delete Name` | delete a topic (the Telegram group stays) |
+Only your own account can use the bot.
 
 ## Autostart on macOS
 
@@ -38,4 +34,4 @@ Send commands there:
 
 ## Never commit
 
-`.env` (API keys), `account.session` (logged-in Telegram session), `aggregator.db`.
+`.env` (API keys, bot token), `account.session`, `bot.session` (logged-in Telegram session), `aggregator.db`.
