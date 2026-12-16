@@ -66,7 +66,7 @@ def register(bot: TelegramClient, d: Deps) -> None:
 
     async def channels(routed: bool) -> list:
         """Your channels and groups, routed or unrouted, sorted by title."""
-        ids, own = d.store.routed_ids(), own_chat_ids()
+        ids, own = d.store.routed_ids(), own_chat_ids() | d.store.hidden_ids()
         result = [
             dlg.entity async for dlg in d.client.iter_dialogs()
             if (dlg.is_channel or dlg.is_group) and dlg.id not in own

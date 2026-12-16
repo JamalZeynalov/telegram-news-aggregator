@@ -22,6 +22,7 @@ class Storage:
                 name TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 chat_id INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS hidden (chat_id INTEGER PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS routes (
                 channel_id INTEGER PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -112,6 +113,16 @@ class Storage:
     def route_map(self) -> dict[int, int]:
         """channel_id -> topic_id."""
         return dict(self.db.execute("SELECT channel_id, topic_id FROM routes"))
+
+    def hidden_ids(self) -> set[int]:
+        return {r[0] for r in self.db.execute("SELECT chat_id FROM hidden")}
+
+    def set_hidden(self, chat_id: int, hidden: bool) -> None:
+        if hidden:
+            self.db.execute("INSERT OR IGNORE INTO hidden VALUES (?)", (chat_id,))
+        else:
+            self.db.execute("DELETE FROM hidden WHERE chat_id=?", (chat_id,))
+        self.db.commit()
 
     def routed_ids(self) -> set[int]:
         return {r[0] for r in self.db.execute("SELECT channel_id FROM routes")}

@@ -4,6 +4,8 @@ GET  /state            topics, every channel/group you're in, recent activity
 POST /route            {"source_id": int, "topic_id": int | null}
 POST /topics           {"name": str}          creates a Telegram group + topic
 POST /topics/delete    {"id": int}            the Telegram group stays
+POST /hide             {"source_id": int, "hidden": bool}   hide from the app only
+POST /leave            {"source_id": int}     leave the channel/group in Telegram
 """
 
 import collections
@@ -71,8 +73,9 @@ def make_app(d: Deps, token: str) -> web.Application:
                 if (dlg.is_channel or dlg.is_group) and dlg.id not in own
             ]
             cache["at"] = time.time()
-        routes = {cid: tid for cid, tid in d.store.route_map().items()}
-        return [{**s, "topic_id": routes.get(s["id"])} for s in cache["sources"]]
+        routes, hidden = d.store.route_map(), d.store.hidden_ids()
+        return [{**s, "topic_id": routes.get(s["id"]), "hidden": s["id"] in hidden}
+                for s in cache["sources"]]
 
     @web.middleware
     async def auth(request, handler):
@@ -131,12 +134,27 @@ def make_app(d: Deps, token: str) -> web.Application:
             d.store.delete_topic(topic)
         return web.json_response({"ok": True})
 
+    async def hide(request):
+        body = await request.json()
+        d.store.set_hidden(int(body["source_id"]), bool(body.get("hidden", True)))
+        return web.json_response({"ok": True})
+
+    async def leave(request):
+        source_id = int((await request.json())["source_id"])
+        await d.client.delete_dialog(await d.client.get_entity(source_id))
+        d.store.remove_route(source_id)
+        d.store.set_hidden(source_id, False)
+        cache["sources"] = [s for s in cache["sources"] if s["id"] != source_id]
+        return web.json_response({"ok": True})
+
     app = web.Application(middlewares=[auth])
     app.add_routes([
         web.get("/state", state),
         web.post("/route", route),
         web.post("/topics", new_topic),
         web.post("/topics/delete", delete_topic),
+        web.post("/hide", hide),
+        web.post("/leave", leave),
     ])
     return app
 

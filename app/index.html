@@ -48,7 +48,7 @@ section{padding:16px 20px}
 .title-row{display:flex;align-items:baseline;gap:12px;margin:4px 0 14px}
 h2{font:800 28px/1.05 "Red Hat Display",sans-serif;margin:0}
 .title-row span{color:var(--mute)}
-.row{display:grid;grid-template-columns:28px minmax(0,1fr) 190px;gap:12px;align-items:center;padding:9px 10px;border-radius:12px}
+.row{display:grid;grid-template-columns:28px minmax(0,1fr) 190px 168px;gap:12px;align-items:center;padding:9px 10px;border-radius:12px}
 .row:hover{background:var(--panel)}
 .ico{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-size:13px;font-weight:600;background:var(--line);color:var(--mute)}
 .ico.ch{background:#3b4fd833;color:#9fb0ff}
@@ -62,6 +62,12 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .ev b{font-weight:600}
 .ev .when{color:var(--mute)}
 .danger{color:var(--red);background:none;font-size:13px;padding:0 6px}
+.acts{display:flex;gap:4px;justify-content:flex-end}
+.act{background:none;color:var(--mute);font-size:13px;padding:0 8px;min-height:32px}
+.act:hover{color:var(--ink)}
+.act.warn{color:var(--red)}
+.act.armed{background:var(--red);color:#fff}
+@media(max-width:820px){.row{grid-template-columns:28px minmax(0,1fr) 150px}.acts{grid-column:2/-1}}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:500;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.show{opacity:1}
 .gate{display:grid;place-items:center;height:calc(100% - 56px);text-align:center;padding:24px}
@@ -83,6 +89,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
   <aside>
     <button class="nav" data-f="all"><span class="sw" style="background:var(--mute)"></span>Усі джерела<span class="n" id="nAll"></span></button>
     <button class="nav" data-f="free"><span class="sw" style="background:var(--line)"></span>Нерозподілені<span class="n" id="nFree"></span></button>
+    <button class="nav" data-f="hidden"><span class="sw" style="border:1px dashed var(--mute)"></span>Приховані<span class="n" id="nHidden"></span></button>
     <div class="label">Теми</div>
     <div id="topics"></div>
     <form class="newtopic" id="newTopic"><input type="text" id="topicName" placeholder="Нова тема" aria-label="Назва нової теми"><button class="primary" aria-label="Створити тему">+</button></form>
@@ -107,7 +114,7 @@ const AGENT = "com.newsagg.aggregator";
 const COLORS = ["#4fc1c6", "#f7e463", "#e8452c", "#9fb0ff", "#7ee08a", "#ff9ecb"];
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let desktop = null, token = "", data = null, filter = "all", kind = "", confirmDel = false, timer = null;
+let desktop = null, token = "", data = null, filter = "all", kind = "", confirmDel = false, timer = null, armedLeave = null;
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -186,20 +193,23 @@ function topicColor(id) {
 
 function render() {
   $("ui").hidden = false; $("gate").hidden = true;
-  const free = data.sources.filter((s) => !s.topic_id).length;
-  $("nAll").textContent = data.sources.length; $("nFree").textContent = free;
+  const shown = data.sources.filter((s) => !s.hidden);
+  $("nAll").textContent = shown.length;
+  $("nFree").textContent = shown.filter((s) => !s.topic_id).length;
+  $("nHidden").textContent = data.sources.length - shown.length;
   $("topics").innerHTML = data.topics.map((t) =>
     `<button class="nav" data-f="${t.id}"><span class="sw" style="background:${topicColor(t.id)}"></span>${esc(t.name)}<span class="n">${t.count}</span></button>`).join("");
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("sel", b.dataset.f === String(filter)));
 
   const topic = data.topics.find((t) => String(t.id) === String(filter));
-  $("viewTitle").textContent = topic ? topic.name : filter === "free" ? "Нерозподілені" : "Усі джерела";
+  $("viewTitle").textContent = topic ? topic.name : ({free: "Нерозподілені", hidden: "Приховані"})[filter] || "Усі джерела";
   $("delTopic").hidden = !topic;
   $("delTopic").textContent = confirmDel ? "Точно видалити? Натисни ще раз" : "Видалити тему";
 
   const q = $("q").value.trim().toLowerCase().replace(/^@/, "");
   const rows = data.sources.filter((s) =>
-    (filter === "all" || (filter === "free" ? !s.topic_id : String(s.topic_id) === String(filter))) &&
+    (filter === "hidden" ? s.hidden : !s.hidden &&
+      (filter === "all" || (filter === "free" ? !s.topic_id : String(s.topic_id) === String(filter)))) &&
     (!kind || s.kind === kind) &&
     (!q || s.title.toLowerCase().includes(q) || (s.username || "").toLowerCase().includes(q)))
     .sort((a, b) => a.title.localeCompare(b.title, "uk"));
@@ -212,6 +222,9 @@ function render() {
       <div class="ico ${s.kind === "channel" ? "ch" : ""}" title="${s.kind === "channel" ? "Канал" : "Група"}">${s.kind === "channel" ? "К" : "Г"}</div>
       <div><div class="t">${esc(s.title)}</div><div class="u">${s.username ? "@" + esc(s.username) : s.kind === "channel" ? "приватний канал" : "група"}</div></div>
       <select data-id="${s.id}" aria-label="Тема для ${esc(s.title)}" class="${s.topic_id ? "set" : ""}" style="--c:${s.topic_id ? topicColor(s.topic_id) : "transparent"}">${opts(s.topic_id)}</select>
+      <div class="acts">${s.topic_id ? "" : `
+        <button class="act" data-act="${s.hidden ? "show" : "hide"}" data-id="${s.id}">${s.hidden ? "Показати" : "Приховати"}</button>
+        <button class="act warn${armedLeave === s.id ? " armed" : ""}" data-act="leave" data-id="${s.id}">${armedLeave === s.id ? "Точно вийти?" : "Покинути"}</button>`}</div>
     </div>`).join("") : `<div class="empty">Нічого не знайдено.</div>`;
 
   $("feed").innerHTML = data.activity.length ? data.activity.slice(0, 40).map((a) => {
@@ -220,11 +233,24 @@ function render() {
   }).join("") : `<div class="empty" style="padding:0">Поки тихо. Нові пости з’являться тут.</div>`;
 }
 
+async function rowAction(act, id) {
+  const src = data.sources.find((s) => s.id === id);
+  if (act === "leave" && armedLeave !== id) { armedLeave = id; render(); return; }
+  armedLeave = null;
+  try {
+    if (act === "leave") { await api("/leave", { source_id: id }); toast(`Ти вийшов з «${src.title}»`); }
+    else { await api("/hide", { source_id: id, hidden: act === "hide" }); toast(act === "hide" ? `«${src.title}» приховано` : `«${src.title}» знову видно`); }
+  } catch (err) { toast("Не вдалося: " + err.message); }
+  await load();
+}
+
 function bind() {
   document.addEventListener("click", (e) => {
     const nav = e.target.closest(".nav");
-    if (nav) { filter = nav.dataset.f; confirmDel = false; render(); }
+    if (nav) { filter = nav.dataset.f; confirmDel = false; armedLeave = null; render(); }
     const chip = e.target.closest(".chip");
+    const act = e.target.closest(".act");
+    if (act) rowAction(act.dataset.act, Number(act.dataset.id));
     if (chip) { kind = chip.dataset.k; document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("sel", c === chip)); render(); }
   });
   $("q").addEventListener("input", render);
