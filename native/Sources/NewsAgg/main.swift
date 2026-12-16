@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let login = action("Запускати при вході", #selector(toggleLogin), key: "")
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
+        menu.addItem(action("Перезапустити застосунок", #selector(relaunch), key: "R"))
         menu.addItem(action("Вийти", #selector(quit), key: "q"))
         poll()
     }
@@ -197,6 +198,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
+
+    /// Quit and start again: a helper waits for this process to exit, then reopens the bundle.
+    @objc private func relaunch() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\"",
+                       Bundle.main.bundlePath]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
 
     private func alert(_ title: String, _ text: String) {
         NSApp.activate(ignoringOtherApps: true)
