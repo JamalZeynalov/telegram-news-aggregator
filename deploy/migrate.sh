@@ -24,5 +24,5 @@ rm -f /tmp/newsagg-host
 echo "== start on the server"
 ssh "$HOST" "sudo systemctl start newsagg && sleep 20 && tail -5 newsagg/aggregator.log"
 echo
-echo "In the menu bar app: Сервер і токен… → SSH-хост: $HOST"
+echo "Menu bar app: native/build.sh --install (it connects to $HOST)"
 echo "Rollback: ssh $HOST sudo systemctl stop newsagg; copy the files back; launchctl load ~/Library/LaunchAgents/$AGENT.plist"

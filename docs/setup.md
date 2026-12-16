@@ -14,10 +14,14 @@
 ## 1. Перевір Мак
 
 ```bash
-sw_vers -productVersion; python3 --version; xcode-select -p; git --version
+pwd; sw_vers -productVersion; xcode-select -p; python3 --version; brew --version
 ```
 
-**Перевірка:** macOS 13+, Python 3.11+, Command Line Tools встановлені. Якщо `xcode-select -p` дає помилку, попроси людину виконати `xcode-select --install` (потрібен пароль Мака).
+**Перевірка:**
+- macOS 13+.
+- Репозиторій лежить не в `~/Desktop`, `~/Documents` чи `~/Downloads`: туди macOS не пускає фонові задачі (бекап) без окремого дозволу. Якщо лежить, запропонуй перенести, наприклад у `~/telegram-news-aggregator`.
+- Command Line Tools є. Якщо `xcode-select -p` дає помилку, людина виконує `xcode-select --install` (потрібен пароль Мака, ~10 хв).
+- Python 3.10+. Системний Python у macOS 3.9, його мало. Тоді `brew install python@3.12` і далі всюди замість `python3` пиши `python3.12`. Якщо немає й Homebrew, людина ставить його командою з https://brew.sh (потрібен пароль Мака).
 
 ## 2. Ключі Telegram API
 
@@ -42,10 +46,10 @@ cp .env.example .env && open -e .env
 python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
 ```
 
-**Людина:** запускає вхід сама, бо скрипт питає телефон, код і пароль 2FA. У Claude Code це рядок з `!` на початку:
+**Людина** запускає вхід сама у своєму терміналі (Terminal.app або панель терміналу в застосунку агента), бо скрипт питає телефон, код і пароль 2FA. Дай їй команду з повним шляхом:
 
-```
-! .venv/bin/python setup_bot.py
+```bash
+cd <шлях до репозиторію> && .venv/bin/python setup_bot.py
 ```
 
 Скрипт входить в акаунт, створює бота через @BotFather, записує токен у `.env` і натискає Start у боті.
@@ -54,13 +58,17 @@ python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
 
 ## 4. Перший запуск на Маку
 
-Агрегатор створює базу, токен API (`.api_token`) і службовий канал «Агрегатор · буфер». Запусти його у фоні й зупини, коли побачиш `Listening`:
+Агрегатор створює базу, токен API (`.api_token`) і службовий канал «Агрегатор · буфер», а ще качає модель для дублікатів (~1 хв):
 
 ```bash
 .venv/bin/python aggregator.py > aggregator.log 2>&1 &
 ```
 
-**Перевірка:** у `aggregator.log` є `Listening` і `Dedup model ready` (перший раз модель качається ~1 хв), є файли `aggregator.db` і `.api_token`. Після цього зупини процес.
+**Перевірка:** у `aggregator.log` є `Listening` і `Dedup model ready`, є файли `aggregator.db` і `.api_token`. Тоді зупини процес і переконайся, що він зник:
+
+```bash
+pkill -f "python.*aggregator.py"; sleep 3; pgrep -f "python.*aggregator.py" || echo stopped
+```
 
 ## 5. Сервер Oracle
 
@@ -101,7 +109,7 @@ Host newsagg
 EOF
 ```
 
-**Перевірка:** `ssh -o StrictHostKeyChecking=accept-new newsagg uname -m` дає `aarch64`.
+**Перевірка:** `ssh -o StrictHostKeyChecking=accept-new newsagg uname -m` дає `aarch64`. Якщо з'єднання висне, машина ще завантажується: зачекай 2 хв і повтори.
 
 ## 6. Розгортання на сервері
 
@@ -110,7 +118,7 @@ deploy/deploy.sh --setup
 deploy/migrate.sh
 ```
 
-`--setup` ставить Python, залежності, сервіс systemd і ротацію логів. `migrate.sh` зупиняє агрегатор на Маку і переносить базу, сесії, `.env` і `.api_token` на сервер через `scp`.
+`--setup` копіює код і ставить Python, залежності, сервіс systemd і ротацію логів (~5 хв; на свіжій машині ще до 10 хв чекає, поки Ubuntu доставить оновлення). `migrate.sh` переносить базу, сесії, `.env` і `.api_token` через `scp` і запускає сервіс. Він відмовиться працювати, якщо агрегатор ще запущений на Маку.
 
 **Перевірка:**
 
@@ -130,7 +138,7 @@ native/build.sh --install
 
 **Перевірка:** `curl -s -H "X-Token: $(cat .api_token)" 127.0.0.1:18765/health` дає `"ok": true` (через тунель застосунку).
 
-**Людина:** у меню газети ввімкнути «Запускати при вході».
+**Людина:** у меню газети ввімкнути «Запускати при вході» і дозволити сповіщення, якщо macOS спитає.
 
 ## 8. Нічний бекап
 

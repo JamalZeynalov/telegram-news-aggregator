@@ -25,7 +25,7 @@
 
 1. Склонуй репозиторій:
    ```bash
-   git clone <адреса репозиторію> telegram-news-aggregator && cd telegram-news-aggregator
+   cd ~ && git clone <адреса репозиторію> telegram-news-aggregator && cd telegram-news-aggregator
    ```
 2. Запусти в цій папці Claude Code (або іншого агента) і дай йому промпт:
    ```
