@@ -19,7 +19,7 @@ POST /categories/delete {"id"}
 POST /keywords         {"text"}      POST /keywords/delete {"id"}
 POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99}
 GET  /topics/photo?id=  {"photo": data URL | null}   the group's current picture
-POST /topics/photo     {"id", "image": data URL | "generated": true}   set the group's picture
+POST /topics/photo     {"id", "image": data URL}   set the group's picture
 """
 
 import asyncio
@@ -43,7 +43,6 @@ from telethon.tl.functions.channels import EditPhotoRequest, JoinChannelRequest
 from telethon.tl.types import Channel, InputChatUploadedPhoto, MessageActionChatEditPhoto
 
 import dedup
-import topic_art
 from storage import Storage
 
 log = logging.getLogger("api")
@@ -277,20 +276,16 @@ def make_app(d: Deps, token: str) -> web.Application:
         topic = d.store.topic_by_id(int(body["id"]))
         if not topic:
             return web.json_response({"error": "no such topic"}, status=404)
-        if body.get("generated"):
-            raw = topic_art.jpeg(topic.name)
-        else:
-            try:
-                raw = base64.b64decode(str(body["image"]).split(",", 1)[-1])
-                img = Image.open(io.BytesIO(raw)).convert("RGB")
-            except Exception:
-                return web.json_response({"error": "це не картинка"}, status=400)
-            side = min(img.size)  # Telegram shows a circle: crop to a centred square
-            img = img.crop(((img.width - side) // 2, (img.height - side) // 2,
-                            (img.width + side) // 2, (img.height + side) // 2)).resize((640, 640))
-            buf = io.BytesIO()
-            img.save(buf, "JPEG", quality=92)
-            raw = buf.getvalue()
+        try:
+            img = Image.open(io.BytesIO(base64.b64decode(str(body["image"]).split(",", 1)[-1]))).convert("RGB")
+        except Exception:
+            return web.json_response({"error": "це не картинка"}, status=400)
+        side = min(img.size)  # Telegram shows a circle: crop to a centred square
+        img = img.crop(((img.width - side) // 2, (img.height - side) // 2,
+                        (img.width + side) // 2, (img.height + side) // 2)).resize((640, 640))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=92)
+        raw = buf.getvalue()
         file = await d.client.upload_file(raw, file_name="photo.jpg")
         updates = await d.client(EditPhotoRequest(topic.chat_id, InputChatUploadedPhoto(file)))
         # Drop the "photo changed" service message so the group stays news-only.
