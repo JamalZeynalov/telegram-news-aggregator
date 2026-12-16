@@ -85,8 +85,11 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .toast.show{opacity:1}
 .gate{display:grid;place-items:center;height:calc(100% - 56px);text-align:center;padding:24px}
 .gate p{color:var(--mute);max-width:520px;white-space:pre-line}
+.spin{width:38px;height:38px;margin:0 auto 18px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--teal);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.gate .step{font:700 18px "Red Hat Display",sans-serif;color:var(--ink);margin:0 0 6px}
 @media(max-width:1000px){main{grid-template-columns:200px minmax(0,1fr)}.feed{display:none}}
-@media(prefers-reduced-motion:reduce){.toast{transition:none}}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}.spin{animation-duration:3s}}
 </style>
 </head>
 <body>
@@ -97,7 +100,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
   <button id="refresh" title="Оновити список каналів">Оновити</button>
   <button id="restart" title="Перезапустити агрегатор">Перезапустити</button>
 </header>
-<div class="gate" id="gate"><div><p id="gateText">Завантаження…</p><button class="primary" id="gateBtn" hidden></button></div></div>
+<div class="gate" id="gate"><div><div class="spin" id="spin"></div><p class="step" id="gateStep">Відкриваю…</p><p id="gateText"></p><button class="primary" id="gateBtn" hidden></button></div></div>
 <main id="ui" hidden>
   <aside>
     <button class="nav" data-f="all"><span class="sw" style="background:var(--mute)"></span>Усі джерела<span class="n" id="nAll"></span></button>
@@ -148,8 +151,15 @@ function setStatus(on, text) {
   $("status").className = "status " + (on ? "on" : "off");
   $("statusText").textContent = text;
 }
+function loading(step, text = "") {
+  $("ui").hidden = true; $("gate").hidden = false; $("spin").hidden = false;
+  $("gateStep").hidden = false; $("gateStep").textContent = step; $("gateText").textContent = text;
+  $("gateBtn").hidden = true; setStatus(false, step);
+  $("status").className = "status";
+}
 function gate(text, btnLabel, onClick) {
   $("ui").hidden = true; $("gate").hidden = false; $("gateText").textContent = text;
+  $("spin").hidden = true; $("gateStep").hidden = true;
   const b = $("gateBtn"); b.hidden = !btnLabel;
   if (btnLabel) { b.textContent = btnLabel; b.onclick = onClick; }
 }
@@ -190,7 +200,7 @@ async function readToken() {
 
 async function ensureRunning() {
   try { await readToken(); await api("/state"); return true; } catch {}
-  setStatus(false, "Запускаю агрегатор…");
+  loading("Запускаю агрегатор…", "Зазвичай це 10–20 секунд.");
   await sh(`launchctl print gui/$(id -u)/${AGENT} >/dev/null 2>&1 || launchctl load ~/Library/LaunchAgents/${AGENT}.plist; launchctl kickstart gui/$(id -u)/${AGENT}`);
   for (let i = 0; i < 20; i++) {
     await new Promise((r) => setTimeout(r, 1500));
@@ -205,8 +215,10 @@ async function load(refresh) {
     const mins = Math.round((Date.now() / 1000 - data.started_at) / 60);
     setStatus(true, `Працює · @${data.bot} · ${mins < 1 ? "щойно запущено" : mins + " хв"}`);
     render();
+    return true;
   } catch (e) {
-    setStatus(false, "Агрегатор не відповідає");
+    if (data) setStatus(false, "Агрегатор не відповідає");
+    return false;
   }
 }
 
@@ -356,13 +368,16 @@ function bind() {
 }
 
 async function start() {
+  loading("Підключаюсь до агрегатора…");
   if (!(await ensureRunning())) {
     const log = await sh(`tail -5 ${DIR}/aggregator.log`).catch(() => ({ stdout: "" }));
     setStatus(false, "Не запустився");
     gate("Агрегатор не запустився. Останні рядки журналу:\n" + log.stdout, "Спробувати ще", start);
     return;
   }
-  await load(true);
+  loading("Завантажую канали…", "Читаю список твоїх каналів і груп.");
+  for (let i = 0; i < 6 && !(await load(true)); i++) await new Promise((r) => setTimeout(r, 2000));
+  if (!data) { gate("Агрегатор запущено, але він не відповідає. Спробуй ще раз за хвилину.", "Спробувати ще", start); setStatus(false, "Не відповідає"); return; }
   clearInterval(timer); timer = setInterval(() => load(), 10000);
 }
 
@@ -383,14 +398,26 @@ async function boot() {
   desktop.app.dock.setIcon(drawIcon()).catch(console.error);
   desktop.window.setOptions({ titleBarStyle: "hiddenInset", dragHeight: 56, width: 1180, height: 760, minWidth: 760, minHeight: 480 }).catch(console.error);
   bind();
-  const perm = await desktop.permissions.state("full-access").catch(() => "unavailable");
+  return checkAccess();
+}
+
+async function checkAccess() {
+  // Right after launch the state reads "unavailable" until Claude knows the version: wait, don't ask.
+  loading("Перевіряю доступ…");
+  let perm = "unavailable";
+  for (let i = 0; i < 10; i++) {
+    perm = await desktop.permissions.state("full-access").catch(() => "unavailable");
+    if (perm !== "unavailable") break;
+    await new Promise((r) => setTimeout(r, 700));
+  }
   if (perm === "granted") return start();
   gate("Застосунку потрібен доступ до файлів і команд, щоб запускати агрегатор і читати його ключ.",
     perm === "denied" ? "Відкрити дозволи" : "Дозволити доступ",
     async () => {
       if (perm === "denied") await desktop.permissions.manage().catch(console.error);
+      loading("Чекаю на дозвіл…");
       const s = await desktop.permissions.request(["full-access"]).catch(() => ({}));
-      if (s["full-access"] === "granted") start();
+      if (s["full-access"] === "granted") start(); else checkAccess();
     });
 }
 boot().catch((e) => gate("Помилка: " + e.message));
