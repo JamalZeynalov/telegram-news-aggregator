@@ -12,3 +12,4 @@ __pycache__/
 # ide
 .idea/
 .DS_Store
+.api_token

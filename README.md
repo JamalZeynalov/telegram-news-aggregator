@@ -35,3 +35,10 @@ Only your own account can use the bot.
 ## Never commit
 
 `.env` (API keys, bot token), `account.session`, `bot.session` (logged-in Telegram session), `aggregator.db`.
+
+## Desktop app
+
+The aggregator serves a local API on `127.0.0.1:8765` (token in `.api_token`).
+`app/index.html` is published as a Claude artifact with the `desktop` capability:
+install it as a Mac app from the Claude desktop app. It starts the aggregator
+service if needed, and lets you search sources and assign them to topics.

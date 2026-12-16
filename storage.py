@@ -109,5 +109,9 @@ class Storage:
                JOIN topics t ON t.id = r.topic_id ORDER BY r.title COLLATE NOCASE"""
         ).fetchall()
 
+    def route_map(self) -> dict[int, int]:
+        """channel_id -> topic_id."""
+        return dict(self.db.execute("SELECT channel_id, topic_id FROM routes"))
+
     def routed_ids(self) -> set[int]:
         return {r[0] for r in self.db.execute("SELECT channel_id FROM routes")}

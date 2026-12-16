@@ -15,6 +15,7 @@ import asyncio
 import logging
 import os
 import sys
+import time
 
 from dotenv import load_dotenv
 from telethon import TelegramClient, events, utils
@@ -23,6 +24,7 @@ from telethon.tl.functions.account import UpdateNotifySettingsRequest
 from telethon.tl.functions.channels import CreateChannelRequest
 from telethon.tl.types import Channel, InputNotifyPeer, InputPeerNotifySettings
 
+import api
 import bot_admin
 from storage import Storage, Topic
 
@@ -76,6 +78,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
         return await deliver(topic, chat, messages)
     await client.send_read_acknowledge(chat, max_id=max(m.id for m in messages))
     log.info("%s → %s #%s", utils.get_display_name(chat), topic.name, messages[0].id)
+    api.activity.append((time.time(), utils.get_display_name(chat), topic.name))
 
 
 def is_source_post(event) -> bool:
@@ -127,6 +130,10 @@ async def run() -> None:
     ))
     await bot_admin.set_commands(bot)
     bot_me = await bot.get_me()
+    await api.start(api.Deps(
+        client=client, store=store, archive_and_mute=archive_and_mute,
+        create_group=create_group, me=utils.get_display_name(me), bot=bot_me.username,
+    ), api.load_token(os.path.join(HERE, ".api_token")))
     log.info("Listening… manage topics via @%s", bot_me.username)
     await asyncio.gather(client.run_until_disconnected(), bot.run_until_disconnected())
 

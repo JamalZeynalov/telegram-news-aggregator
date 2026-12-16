@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Агрегатор новин</title>
+<meta name="claude:search" content="A desktop control panel for a personal Telegram news aggregator. You search your channels and groups by name, assign each to a topic group such as News, Memes or Crypto, create or delete topics, and watch recent forwards. Dark navy interface with a topic sidebar, a searchable source list and an activity feed, like a feed reader's settings screen.">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b1433;--panel:#111c45;--line:#22306a;--ink:#eef1ff;--mute:#9aa6d6;--blue:#3b4fd8;--teal:#4fc1c6;--sun:#f7e463;--red:#e8452c}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Red Hat Text",system-ui,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:10px;background:var(--panel);padding:0 14px;min-height:36px}
+button:hover{background:var(--line)}
+button.primary{background:var(--blue);font-weight:600}
+button.primary:hover{background:#4f62ea}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+header{display:flex;align-items:center;gap:14px;height:56px;padding:0 18px 0 84px;border-bottom:1px solid var(--line);app-region:drag}
+header>*{app-region:no-drag}
+h1{font:800 20px/1 "Red Hat Display",sans-serif;margin:0;app-region:drag}
+.status{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:13px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--mute)}
+.on .dot{background:var(--teal);box-shadow:0 0 0 4px #4fc1c62e}
+.off .dot{background:var(--red)}
+.grow{flex:1;app-region:drag;align-self:stretch}
+main{display:grid;grid-template-columns:240px minmax(0,1fr) 280px;height:calc(100% - 56px)}
+aside,section{overflow:auto}
+aside{border-right:1px solid var(--line);padding:14px 10px}
+.feed{border-left:1px solid var(--line);padding:16px}
+.nav{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;padding:8px 10px;min-height:40px}
+.nav.sel{background:var(--panel)}
+.nav .sw{width:10px;height:10px;border-radius:3px;flex:none}
+.nav .n{margin-left:auto;color:var(--mute);font-size:13px}
+.label{font-size:12px;color:var(--mute);margin:16px 10px 6px}
+.newtopic{display:flex;gap:6px;margin:10px 4px}
+input[type=text],input[type=search]{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:16px;width:100%}
+section{padding:16px 20px}
+.bar{display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.bar input{flex:1;min-width:200px}
+.chips{display:flex;gap:6px}
+.chip{min-height:32px;padding:0 12px;font-size:13px;border-radius:999px}
+.chip.sel{background:var(--ink);color:var(--bg)}
+.title-row{display:flex;align-items:baseline;gap:12px;margin:4px 0 14px}
+h2{font:800 28px/1.05 "Red Hat Display",sans-serif;margin:0}
+.title-row span{color:var(--mute)}
+.row{display:grid;grid-template-columns:28px minmax(0,1fr) 190px;gap:12px;align-items:center;padding:9px 10px;border-radius:12px}
+.row:hover{background:var(--panel)}
+.ico{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-size:13px;font-weight:600;background:var(--line);color:var(--mute)}
+.ico.ch{background:#3b4fd833;color:#9fb0ff}
+.t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.u{font-size:12px;color:var(--mute)}
+select{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 10px;min-height:36px;font-size:14px;width:100%}
+select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
+.empty{color:var(--mute);padding:30px 10px}
+.feed h3{font:700 16px "Red Hat Display",sans-serif;margin:0 0 10px}
+.ev{padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+.ev b{font-weight:600}
+.ev .when{color:var(--mute)}
+.danger{color:var(--red);background:none;font-size:13px;padding:0 6px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:500;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.show{opacity:1}
+.gate{display:grid;place-items:center;height:calc(100% - 56px);text-align:center;padding:24px}
+.gate p{color:var(--mute);max-width:520px;white-space:pre-line}
+@media(max-width:1000px){main{grid-template-columns:200px minmax(0,1fr)}.feed{display:none}}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Агрегатор</h1>
+  <div class="status" id="status"><span class="dot"></span><span id="statusText">Підключення…</span></div>
+  <div class="grow"></div>
+  <button id="refresh" title="Оновити список каналів">Оновити</button>
+  <button id="restart" title="Перезапустити агрегатор">Перезапустити</button>
+</header>
+<div class="gate" id="gate"><div><p id="gateText">Завантаження…</p><button class="primary" id="gateBtn" hidden></button></div></div>
+<main id="ui" hidden>
+  <aside>
+    <button class="nav" data-f="all"><span class="sw" style="background:var(--mute)"></span>Усі джерела<span class="n" id="nAll"></span></button>
+    <button class="nav" data-f="free"><span class="sw" style="background:var(--line)"></span>Нерозподілені<span class="n" id="nFree"></span></button>
+    <div class="label">Теми</div>
+    <div id="topics"></div>
+    <form class="newtopic" id="newTopic"><input type="text" id="topicName" placeholder="Нова тема" aria-label="Назва нової теми"><button class="primary" aria-label="Створити тему">+</button></form>
+  </aside>
+  <section>
+    <div class="title-row"><h2 id="viewTitle">Усі джерела</h2><span id="viewCount"></span><button class="danger" id="delTopic" hidden>Видалити тему</button></div>
+    <div class="bar">
+      <input type="search" id="q" placeholder="Пошук за назвою або @username  (⌘F)" aria-label="Пошук">
+      <div class="chips" id="kinds">
+        <button class="chip sel" data-k="">Усі</button><button class="chip" data-k="channel">Канали</button><button class="chip" data-k="group">Групи</button>
+      </div>
+    </div>
+    <div id="list"></div>
+  </section>
+  <div class="feed"><h3>Останні пересилання</h3><div id="feed"></div></div>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+{
+const DIR = "~/PycharmProjects/telegram-news-aggregator";
+const AGENT = "com.newsagg.aggregator";
+const COLORS = ["#4fc1c6", "#f7e463", "#e8452c", "#9fb0ff", "#7ee08a", "#ff9ecb"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let desktop = null, token = "", data = null, filter = "all", kind = "", confirmDel = false, timer = null;
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 2200);
+}
+function setStatus(on, text) {
+  $("status").className = "status " + (on ? "on" : "off");
+  $("statusText").textContent = text;
+}
+function gate(text, btnLabel, onClick) {
+  $("ui").hidden = true; $("gate").hidden = false; $("gateText").textContent = text;
+  const b = $("gateBtn"); b.hidden = !btnLabel;
+  if (btnLabel) { b.textContent = btnLabel; b.onclick = onClick; }
+}
+
+function drawIcon() {
+  const c = document.createElement("canvas"); c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = "#0b1433"; g.beginPath(); g.roundRect(8, 8, 240, 240, 56); g.fill();
+  const lines = [["#4fc1c6", 70], ["#f7e463", 108], ["#e8452c", 146], ["#9fb0ff", 184]];
+  g.lineWidth = 16; g.lineCap = "round";
+  for (const [col, y] of lines) {
+    g.strokeStyle = col; g.beginPath(); g.moveTo(52, y);
+    g.bezierCurveTo(120, y, 130, 128, 168, 128); g.stroke();
+  }
+  g.strokeStyle = "#eef1ff"; g.beginPath(); g.moveTo(168, 128); g.lineTo(208, 128); g.stroke();
+  return c.toDataURL("image/png");
+}
+
+async function sh(cmd, input) {
+  return desktop.childProcess.exec(cmd, { timeout: 30000, input });
+}
+async function api(path, body) {
+  const base = `curl -s -m 25 -H 'X-Token: ${token}' http://127.0.0.1:8765${path}`;
+  const r = body
+    ? await sh(`${base} -X POST -H 'Content-Type: application/json' --data-binary @-`, JSON.stringify(body))
+    : await sh(base);
+  if (r.code !== 0 || !r.stdout) throw new Error("offline");
+  const j = JSON.parse(r.stdout);
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+
+async function readToken() {
+  const t = (await desktop.fs.readFile(`${DIR}/.api_token`, "utf8")).trim();
+  if (!/^[\w-]+$/.test(t)) throw new Error("bad token");
+  token = t;
+}
+
+async function ensureRunning() {
+  try { await readToken(); await api("/state"); return true; } catch {}
+  setStatus(false, "Запускаю агрегатор…");
+  await sh(`launchctl print gui/$(id -u)/${AGENT} >/dev/null 2>&1 || launchctl load ~/Library/LaunchAgents/${AGENT}.plist; launchctl kickstart gui/$(id -u)/${AGENT}`);
+  for (let i = 0; i < 20; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    try { await readToken(); await api("/state"); return true; } catch {}
+  }
+  return false;
+}
+
+async function load(refresh) {
+  try {
+    data = await api("/state" + (refresh ? "?refresh=1" : ""));
+    const mins = Math.round((Date.now() / 1000 - data.started_at) / 60);
+    setStatus(true, `Працює · @${data.bot} · ${mins < 1 ? "щойно запущено" : mins + " хв"}`);
+    render();
+  } catch (e) {
+    setStatus(false, "Агрегатор не відповідає");
+  }
+}
+
+function topicColor(id) {
+  const i = data.topics.findIndex((t) => t.id === id);
+  return COLORS[i % COLORS.length];
+}
+
+function render() {
+  $("ui").hidden = false; $("gate").hidden = true;
+  const free = data.sources.filter((s) => !s.topic_id).length;
+  $("nAll").textContent = data.sources.length; $("nFree").textContent = free;
+  $("topics").innerHTML = data.topics.map((t) =>
+    `<button class="nav" data-f="${t.id}"><span class="sw" style="background:${topicColor(t.id)}"></span>${esc(t.name)}<span class="n">${t.count}</span></button>`).join("");
+  document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("sel", b.dataset.f === String(filter)));
+
+  const topic = data.topics.find((t) => String(t.id) === String(filter));
+  $("viewTitle").textContent = topic ? topic.name : filter === "free" ? "Нерозподілені" : "Усі джерела";
+  $("delTopic").hidden = !topic;
+  $("delTopic").textContent = confirmDel ? "Точно видалити? Натисни ще раз" : "Видалити тему";
+
+  const q = $("q").value.trim().toLowerCase().replace(/^@/, "");
+  const rows = data.sources.filter((s) =>
+    (filter === "all" || (filter === "free" ? !s.topic_id : String(s.topic_id) === String(filter))) &&
+    (!kind || s.kind === kind) &&
+    (!q || s.title.toLowerCase().includes(q) || (s.username || "").toLowerCase().includes(q)))
+    .sort((a, b) => a.title.localeCompare(b.title, "uk"));
+  $("viewCount").textContent = rows.length + " " + (rows.length === 1 ? "джерело" : "джерел");
+
+  const opts = (sel) => `<option value="">— не в агрегаторі —</option>` +
+    data.topics.map((t) => `<option value="${t.id}"${t.id === sel ? " selected" : ""}>${esc(t.name)}</option>`).join("");
+  $("list").innerHTML = rows.length ? rows.map((s) => `
+    <div class="row">
+      <div class="ico ${s.kind === "channel" ? "ch" : ""}" title="${s.kind === "channel" ? "Канал" : "Група"}">${s.kind === "channel" ? "К" : "Г"}</div>
+      <div><div class="t">${esc(s.title)}</div><div class="u">${s.username ? "@" + esc(s.username) : s.kind === "channel" ? "приватний канал" : "група"}</div></div>
+      <select data-id="${s.id}" aria-label="Тема для ${esc(s.title)}" class="${s.topic_id ? "set" : ""}" style="--c:${s.topic_id ? topicColor(s.topic_id) : "transparent"}">${opts(s.topic_id)}</select>
+    </div>`).join("") : `<div class="empty">Нічого не знайдено.</div>`;
+
+  $("feed").innerHTML = data.activity.length ? data.activity.slice(0, 40).map((a) => {
+    const d = new Date(a.t * 1000);
+    return `<div class="ev"><span class="when">${d.toLocaleTimeString("uk", {hour: "2-digit", minute: "2-digit"})}</span> <b>${esc(a.source)}</b> → ${esc(a.topic)}</div>`;
+  }).join("") : `<div class="empty" style="padding:0">Поки тихо. Нові пости з’являться тут.</div>`;
+}
+
+function bind() {
+  document.addEventListener("click", (e) => {
+    const nav = e.target.closest(".nav");
+    if (nav) { filter = nav.dataset.f; confirmDel = false; render(); }
+    const chip = e.target.closest(".chip");
+    if (chip) { kind = chip.dataset.k; document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("sel", c === chip)); render(); }
+  });
+  $("q").addEventListener("input", render);
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); $("q").focus(); $("q").select(); }
+  });
+  $("list").addEventListener("change", async (e) => {
+    const sel = e.target.closest("select"); if (!sel) return;
+    const src = data.sources.find((s) => String(s.id) === sel.dataset.id);
+    const topicId = sel.value ? Number(sel.value) : null;
+    sel.disabled = true;
+    try {
+      await api("/route", { source_id: Number(sel.dataset.id), topic_id: topicId });
+      const t = data.topics.find((x) => x.id === topicId);
+      toast(t ? `${src.title} → ${t.name}` : `${src.title} прибрано`);
+    } catch (err) { toast("Не вдалося: " + err.message); }
+    await load();
+  });
+  $("newTopic").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("topicName").value.trim(); if (!name) return;
+    try { const r = await api("/topics", { name }); $("topicName").value = ""; filter = String(r.id); toast(`Тему «${name}» створено, група є в Telegram`); }
+    catch (err) { toast(err.message === "topic exists" ? "Така тема вже є" : "Не вдалося: " + err.message); }
+    await load();
+  });
+  $("delTopic").addEventListener("click", async () => {
+    if (!confirmDel) { confirmDel = true; render(); return; }
+    confirmDel = false;
+    await api("/topics/delete", { id: Number(filter) }).catch((err) => toast("Не вдалося: " + err.message));
+    filter = "all"; toast("Тему видалено, група в Telegram лишилась"); await load();
+  });
+  $("refresh").addEventListener("click", () => load(true).then(() => toast("Список оновлено")));
+  $("restart").addEventListener("click", async () => {
+    setStatus(false, "Перезапуск…");
+    await sh(`launchctl kickstart -k gui/$(id -u)/${AGENT}`).catch(() => {});
+    if (await ensureRunning()) { await load(true); toast("Агрегатор перезапущено"); }
+  });
+}
+
+async function start() {
+  if (!(await ensureRunning())) {
+    const log = await sh(`tail -5 ${DIR}/aggregator.log`).catch(() => ({ stdout: "" }));
+    setStatus(false, "Не запустився");
+    gate("Агрегатор не запустився. Останні рядки журналу:\n" + log.stdout, "Спробувати ще", start);
+    return;
+  }
+  await load(true);
+  clearInterval(timer); timer = setInterval(() => load(), 10000);
+}
+
+async function boot() {
+  desktop = await claude.use("desktop");
+  if (!desktop?.fs) {
+    const state = await desktop?.install.state();
+    const open = state === "installed" && desktop.install.open;
+    if (open || state === "available") {
+      gate("Це застосунок для Mac: він керує агрегатором на твоєму комп’ютері.", open ? "Відкрити застосунок" : "Встановити як застосунок",
+        () => desktop.install[open ? "open" : "request"]().catch(console.error));
+    } else {
+      gate("Працює лише як застосунок на Mac. Встанови його з застосунку Claude для комп’ютера.");
+    }
+    setStatus(false, "Не підключено");
+    return;
+  }
+  desktop.app.dock.setIcon(drawIcon()).catch(console.error);
+  desktop.window.setOptions({ titleBarStyle: "hiddenInset", dragHeight: 56, width: 1180, height: 760, minWidth: 760, minHeight: 480 }).catch(console.error);
+  bind();
+  const perm = await desktop.permissions.state("full-access").catch(() => "unavailable");
+  if (perm === "granted") return start();
+  gate("Застосунку потрібен доступ до файлів і команд, щоб запускати агрегатор і читати його ключ.",
+    perm === "denied" ? "Відкрити дозволи" : "Дозволити доступ",
+    async () => {
+      if (perm === "denied") await desktop.permissions.manage().catch(console.error);
+      const s = await desktop.permissions.request(["full-access"]).catch(() => ({}));
+      if (s["full-access"] === "granted") start();
+    });
+}
+boot().catch((e) => gate("Помилка: " + e.message));
+}
+</script>
+</body>
+</html>

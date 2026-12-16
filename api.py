@@ -1,0 +1,149 @@
+"""Local HTTP API for the desktop app (127.0.0.1 only, token-protected).
+
+GET  /state            topics, every channel/group you're in, recent activity
+POST /route            {"source_id": int, "topic_id": int | null}
+POST /topics           {"name": str}          creates a Telegram group + topic
+POST /topics/delete    {"id": int}            the Telegram group stays
+"""
+
+import collections
+import logging
+import os
+import secrets
+import time
+from dataclasses import dataclass
+from typing import Awaitable, Callable
+
+from aiohttp import web
+from telethon import TelegramClient, utils
+from telethon.tl.functions.channels import JoinChannelRequest
+from telethon.tl.types import Channel
+
+from storage import Storage
+
+log = logging.getLogger("api")
+PORT = 8765
+SOURCES_TTL = 60  # seconds the dialog list is cached
+
+# Filled by the forwarder: (unix time, source title, topic name).
+activity: collections.deque = collections.deque(maxlen=60)
+
+
+@dataclass
+class Deps:
+    client: TelegramClient
+    store: Storage
+    archive_and_mute: Callable[[Channel], Awaitable[None]]
+    create_group: Callable[[str, str], Awaitable[int]]
+    me: str
+    bot: str
+
+
+def load_token(path: str) -> str:
+    if not os.path.exists(path):
+        with open(path, "w") as f:
+            f.write(secrets.token_urlsafe(24))
+        os.chmod(path, 0o600)
+    return open(path).read().strip()
+
+
+def make_app(d: Deps, token: str) -> web.Application:
+    started = time.time()
+    cache: dict = {"at": 0.0, "sources": []}
+
+    def own_chat_ids() -> set[int]:
+        ids = {t.chat_id for t, _ in d.store.topics()}
+        control = d.store.get_setting("control_chat")
+        return ids | ({int(control)} if control else set())
+
+    async def sources(refresh: bool) -> list[dict]:
+        if refresh or time.time() - cache["at"] > SOURCES_TTL:
+            own = own_chat_ids()
+            cache["sources"] = [
+                {
+                    "id": dlg.id,
+                    "title": dlg.name,
+                    "kind": "channel" if dlg.is_channel and not dlg.is_group else "group",
+                    "username": getattr(dlg.entity, "username", None),
+                    "archived": bool(dlg.archived),
+                }
+                async for dlg in d.client.iter_dialogs()
+                if (dlg.is_channel or dlg.is_group) and dlg.id not in own
+            ]
+            cache["at"] = time.time()
+        routes = {cid: tid for cid, tid in d.store.route_map().items()}
+        return [{**s, "topic_id": routes.get(s["id"])} for s in cache["sources"]]
+
+    @web.middleware
+    async def auth(request, handler):
+        if request.headers.get("X-Token") != token:
+            return web.json_response({"error": "unauthorized"}, status=401)
+        try:
+            return await handler(request)
+        except web.HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001 — surface the reason to the app
+            log.exception("api error")
+            return web.json_response({"error": str(e)}, status=500)
+
+    async def state(request):
+        refresh = request.query.get("refresh") == "1"
+        return web.json_response({
+            "me": d.me, "bot": d.bot, "started_at": started,
+            "topics": [{"id": t.id, "name": t.name, "count": n} for t, n in d.store.topics()],
+            "sources": await sources(refresh),
+            "activity": [{"t": t, "source": s, "topic": tp} for t, s, tp in reversed(activity)],
+        })
+
+    async def route(request):
+        body = await request.json()
+        source_id = int(body["source_id"])
+        topic_id = body.get("topic_id")
+        if topic_id is None:
+            d.store.remove_route(source_id)
+            return web.json_response({"ok": True})
+        topic = d.store.topic_by_id(int(topic_id))
+        if not topic:
+            return web.json_response({"error": "no such topic"}, status=404)
+        entity = await d.client.get_entity(source_id)
+        if isinstance(entity, Channel) and entity.left:
+            await d.client(JoinChannelRequest(entity))
+        d.store.set_route(source_id, utils.get_display_name(entity), topic)
+        await d.archive_and_mute(entity)
+        for s in cache["sources"]:
+            if s["id"] == source_id:
+                s["archived"] = True
+        return web.json_response({"ok": True})
+
+    async def new_topic(request):
+        name = str((await request.json()).get("name", "")).strip()
+        if not name:
+            return web.json_response({"error": "name is empty"}, status=400)
+        if d.store.topic(name):
+            return web.json_response({"error": "topic exists"}, status=409)
+        chat_id = await d.create_group(name, f"Агрегатор новин: {name}")
+        topic = d.store.add_topic(name, chat_id)
+        return web.json_response({"id": topic.id})
+
+    async def delete_topic(request):
+        topic = d.store.topic_by_id(int((await request.json())["id"]))
+        if topic:
+            d.store.delete_topic(topic)
+        return web.json_response({"ok": True})
+
+    app = web.Application(middlewares=[auth])
+    app.add_routes([
+        web.get("/state", state),
+        web.post("/route", route),
+        web.post("/topics", new_topic),
+        web.post("/topics/delete", delete_topic),
+    ])
+    return app
+
+
+async def start(d: Deps, token: str) -> web.AppRunner:
+    runner = web.AppRunner(make_app(d, token), access_log=None)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", PORT).start()
+    log.info("API on http://127.0.0.1:%s", PORT)
+    return runner
