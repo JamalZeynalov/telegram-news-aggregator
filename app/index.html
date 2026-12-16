@@ -223,7 +223,9 @@ async function sh(cmd, input) {
   return desktop.childProcess.exec(cmd, { timeout: 30000, input });
 }
 async function api(path, body) {
-  const base = `curl -s -m 25 -H 'X-Token: ${token}' http://127.0.0.1:8765${path}`;
+  if (!/^[\w\/?=&.-]*$/.test(path)) throw new Error("bad path");
+  // Quoted: zsh treats an unquoted "?" as a glob and fails before curl runs.
+  const base = `curl -s -m 25 -H 'X-Token: ${token}' 'http://127.0.0.1:8765${path}'`;
   const r = body
     ? await sh(`${base} -X POST -H 'Content-Type: application/json' --data-binary @-`, JSON.stringify(body))
     : await sh(base);
