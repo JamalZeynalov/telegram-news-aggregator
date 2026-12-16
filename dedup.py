@@ -119,7 +119,8 @@ class Dedup:
         )
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(posts)")}
         for col, decl in (("text", "TEXT"), ("status", "TEXT NOT NULL DEFAULT 'sent'"),
-                          ("reason", "TEXT"), ("src_msgs", "TEXT"), ("filter_cat", "INTEGER")):
+                          ("reason", "TEXT"), ("src_msgs", "TEXT"), ("filter_cat", "INTEGER"),
+                          ("dup_of", "INTEGER"), ("score", "REAL")):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE posts ADD COLUMN {col} {decl}")
         self.migrate_old_filters()
@@ -198,17 +199,18 @@ class Dedup:
     def remember(self, topic_id: int, source_id: int, source_title: str, source_link: str,
                  fwd_chat: int, fwd_msg: int, sig: Signature, raw_text: str = "",
                  status: str = "sent", reason: str | None = None,
-                 src_msgs: str = "", filter_cat: int | None = None) -> None:
+                 src_msgs: str = "", filter_cat: int | None = None,
+                 dup_of: int | None = None, score: float | None = None) -> None:
         # SQLite INTEGER is signed 64-bit: store the hash as signed.
         ph = None if sig.phash is None else (sig.phash - 2**64 if sig.phash >= 2**63 else sig.phash)
         self.db.execute(
             """INSERT INTO posts (topic_id, ts, source_id, source_title, source_link,
                                   fwd_chat, fwd_msg, vector, phash, text, status, reason,
-                                  src_msgs, filter_cat)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                  src_msgs, filter_cat, dup_of, score)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (topic_id, time.time(), source_id, source_title, source_link, fwd_chat, fwd_msg,
              None if sig.vector is None else sig.vector.tobytes(), ph, raw_text[:1500],
-             status, reason, src_msgs, filter_cat),
+             status, reason, src_msgs, filter_cat, dup_of, score),
         )
         self.db.execute("DELETE FROM posts WHERE ts<?", (time.time() - KEEP_POSTS,))
         self.db.commit()
@@ -348,17 +350,17 @@ class Dedup:
                             "kept_by_example": pos >= thr and pos <= neg})
         return sorted(out, key=lambda r: -r["score"])[:40]
 
-    def recent_posts(self, topic_id: int | None = None, limit: int = 150) -> list[dict]:
+    def recent_posts(self, topic_id: int | None = None, limit: int = 300) -> list[dict]:
         rows = self.db.execute(
             """SELECT p.id, p.ts, p.topic_id, t.name, p.source_title, p.source_link, p.fwd_chat,
-                      p.fwd_msg, p.text, p.status, p.reason, p.filter_cat
+                      p.fwd_msg, p.text, p.status, p.reason, p.filter_cat, p.dup_of, p.score
                FROM posts p LEFT JOIN topics t ON t.id = p.topic_id
                WHERE (? IS NULL OR p.topic_id = ?)
                ORDER BY p.ts DESC LIMIT ?""", (topic_id, topic_id, limit)).fetchall()
         return [{"id": i, "t": ts, "topic_id": tid, "topic": tn, "source": src, "source_link": sl,
                  "group_chat": fc, "group_msg": fm, "text": tx or "", "status": st, "reason": rs,
-                 "filter_cat": fcat}
-                for i, ts, tid, tn, src, sl, fc, fm, tx, st, rs, fcat in rows]
+                 "filter_cat": fcat, "dup_of": dof, "score": sc}
+                for i, ts, tid, tn, src, sl, fc, fm, tx, st, rs, fcat, dof, sc in rows]
 
     def post(self, post_id: int) -> dict | None:
         row = self.db.execute(

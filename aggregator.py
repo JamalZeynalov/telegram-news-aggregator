@@ -165,7 +165,9 @@ async def deliver(topic: Topic, chat, messages) -> None:
         dedup.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig,
                        raw_text=raw_text, status=status, reason=reason,
                        src_msgs=",".join(str(m.id) for m in messages),
-                       filter_cat=blocked[2] if blocked else None)
+                       filter_cat=blocked[2] if blocked else None,
+                       dup_of=match.post_id if match else None,
+                       score=blocked[1] if blocked else match.score if match else None)
     except Exception:
         log.exception("could not store the post")
 

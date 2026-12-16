@@ -116,6 +116,17 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .pv .sc{font-weight:600}
 .pv .r.stop .sc{color:#ff8a75}
 .sub{font-size:13px;color:var(--mute);margin:12px 0 6px}
+.dgroup{background:var(--panel);border-radius:16px;padding:14px 16px;margin-bottom:14px}
+.dgroup .orig{border-left:3px solid var(--teal);padding-left:12px}
+.dgroup .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--teal);font-weight:600}
+.drow{display:grid;grid-template-columns:120px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0 0 15px;margin-top:10px;border-top:1px solid var(--line)}
+.meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:4px}
+.meter span{display:block;height:100%;background:var(--sun)}
+.drow.dup .meter span{background:#ff8a75}
+.drow .sc{font:700 18px "Red Hat Display",sans-serif}
+.drow .ptext{margin:2px 0 0;-webkit-line-clamp:2;font-size:14px}
+.dsum{display:flex;gap:18px;margin:0 0 14px;font-size:13px;color:var(--mute)}
+.dsum b{color:var(--ink);font:700 22px "Red Hat Display",sans-serif;display:block}
 .newcat{background:none;border:1px dashed var(--line);border-radius:16px;padding:14px 16px;margin-bottom:22px}
 @media(max-width:820px){.row{grid-template-columns:28px minmax(0,1fr) 150px}.acts{grid-column:2/-1}}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:500;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -152,7 +163,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
     <form class="newtopic" id="newTopic"><input type="text" id="topicName" placeholder="Нова тема" aria-label="Назва нової теми"><button class="primary" aria-label="Створити тему">+</button></form>
   </aside>
   <section>
-    <div class="title-row"><h2 id="viewTitle">Усі джерела</h2><span id="viewCount"></span><div class="chips" id="ttabs" hidden><button class="chip" data-tt="posts">Пости</button><button class="chip" data-tt="sources">Джерела</button></div><button class="danger" id="delTopic" hidden>Видалити тему</button></div>
+    <div class="title-row"><h2 id="viewTitle">Усі джерела</h2><span id="viewCount"></span><div class="chips" id="ttabs" hidden><button class="chip" data-tt="posts">Пости</button><button class="chip" data-tt="dups">Дублікати</button><button class="chip" data-tt="sources">Джерела</button></div><button class="danger" id="delTopic" hidden>Видалити тему</button></div>
     <div class="bar">
       <input type="search" id="q" placeholder="Пошук за назвою або @username  (⌘F)" aria-label="Пошук">
       <div class="chips" id="kinds">
@@ -295,13 +306,12 @@ function render() {
     .sort((a, b) => a.title.localeCompare(b.title, "uk"));
   $("viewCount").textContent = rows.length + " " + (rows.length === 1 ? "джерело" : "джерел");
   const isTopic = Boolean(topic);
-  const special = filter === "posts" || filter === "filters" || (isTopic && topicTab === "posts");
+  const special = filter === "posts" || filter === "filters" || (isTopic && topicTab !== "sources");
   $("ttabs").hidden = !isTopic;
   document.querySelectorAll("#ttabs .chip").forEach((c) => c.classList.toggle("sel", c.dataset.tt === topicTab));
   $("kinds").hidden = special; $("list").hidden = special; $("pview").hidden = !special;
   $("q").placeholder = special ? "Пошук у тексті постів  (⌘F)" : "Пошук за назвою або @username  (⌘F)";
   if (pdata) $("nFilters").textContent = (pdata.categories.length + pdata.keywords.length) || "";
-  if (special) renderSpecial(q);
 
   const opts = (sel) => `<option value="">— не в агрегаторі —</option>` +
     data.topics.map((t) => `<option value="${t.id}"${t.id === sel ? " selected" : ""}>${esc(t.name)}</option>`).join("");
@@ -397,12 +407,51 @@ function catCard(c) {
   </div>`;
 }
 
+function renderDups(v, q) {
+  const byId = new Map(pdata.posts.map((p) => [p.id, p]));
+  const groups = new Map();
+  for (const p of pdata.posts) {
+    if (!p.dup_of || (p.status !== "similar" && p.status !== "dup")) continue;
+    if (q && !p.text.toLowerCase().includes(q) && !p.source.toLowerCase().includes(q)) continue;
+    if (!groups.has(p.dup_of)) groups.set(p.dup_of, []);
+    groups.get(p.dup_of).push(p);
+  }
+  const all = [...groups.values()].flat();
+  const hidden = all.filter((p) => p.status === "dup").length;
+  $("viewCount").textContent = `${all.length} за тиждень`;
+  const mode = data.dedup?.mode;
+  const head = `<div class="dsum"><div><b>${groups.size}</b>новин повторювались</div><div><b>${all.length}</b>повторів знайдено</div><div><b>${hidden}</b>сховано</div></div>
+    <p class="note">${mode === "on" ? "Режим «Увімк»: повтори не пересилаються, під оригіналом у групі з’являється список «🔁 Також писали»."
+      : mode === "shadow" ? "Тестовий режим: повтори ще пересилаються з позначкою «🔁 схоже на…». Коли переконаєшся, що тут лише справжні дублікати, увімкни «Увімк» на панелі справа."
+      : "Пошук дублікатів вимкнено на панелі справа."} Жовте — переслано з позначкою, червоне — сховано.</p>`;
+  if (!groups.size) { v.innerHTML = head + `<div class="empty">Дублікатів за тиждень не знайдено.</div>`; return; }
+  const latest = (arr) => Math.max(...arr.map((p) => p.t));
+  v.innerHTML = head + [...groups.entries()].sort((a, b) => latest(b[1]) - latest(a[1])).map(([oid, dups]) => {
+    const o = byId.get(oid);
+    const olink = o && (o.group_msg ? groupLink(o.group_chat, o.group_msg) : safeLink(o.source_link));
+    return `<div class="dgroup">
+      <div class="orig"><div class="lbl">Оригінал</div>
+        ${o ? `<div class="ph"><b>${esc(o.source)}</b><span>${ago(o.t)}</span>${olink ? `<a href="${esc(olink)}" target="_blank" rel="noopener">Відкрити</a>` : ""}</div>
+        <div class="ptext">${esc(o.text) || "<i>без тексту</i>"}</div>` : `<div class="u">Оригінал старший за тиждень</div>`}</div>
+      ${dups.sort((a, b) => a.t - b.t).map((p) => {
+        const link = p.group_msg ? groupLink(p.group_chat, p.group_msg) : safeLink(p.source_link);
+        const sc = p.score ?? 0;
+        return `<div class="drow ${p.status}">
+          <div><div class="sc">${pct(sc)}</div><div class="meter"><span style="width:${Math.round(Math.max(0, sc) * 100)}%"></span></div></div>
+          <div><div class="ph"><b>${esc(p.source)}</b><span>${ago(p.t)}</span><span class="badge ${p.status}">${p.status === "dup" ? "сховано" : "переслано з позначкою"}</span></div>
+            <div class="ptext">${esc(p.text) || "<i>без тексту</i>"}</div></div>
+          <div class="pacts">${p.status === "dup" ? `<button class="act" data-keep="${p.id}">Переслати</button>` : ""}${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Відкрити</a>` : ""}</div>
+        </div>`; }).join("")}
+    </div>`; }).join("");
+}
+
 function renderSpecial(q, topic) {
   const v = $("pview");
   if (v.contains(document.activeElement) && document.activeElement.matches("input[type=text]")) return; // don't wipe what you're typing
   const title = filter === "filters" ? "Фільтри" : topic ? topic.name : "Останні пости";
   $("viewTitle").textContent = title;
   if (!pdata || (filter !== "filters" && pdata.key !== postsKey())) { $("viewCount").textContent = ""; v.innerHTML = `<div class="empty">Завантажую…</div>`; return; }
+  if (topic && topicTab === "dups") return renderDups(v, q);
   if (filter !== "filters") {
     const posts = pdata.posts.filter((p) => !q || p.text.toLowerCase().includes(q) || p.source.toLowerCase().includes(q));
     $("viewCount").textContent = `${posts.length} за тиждень`;
@@ -443,7 +492,8 @@ async function onSpecialClick(e) {
     $("newCatName").blur(); pickFor = null;
     await call("/examples", { category: name, post_id: Number(b.dataset.newcat) }, (r) => `Категорію «${name}» створено. ` + stopMsg(r)); loadPosts();
   }
-  else if ((b = t("[data-keep]"))) { b.disabled = true; await call("/posts/keep", { post_id: Number(b.dataset.keep) }, "Переслано. Категорія запам’ятала виняток"); loadPosts(); }
+  else if ((b = t("[data-keep]"))) { b.disabled = true; const kp = pdata.posts.find((p) => p.id === Number(b.dataset.keep));
+    await call("/posts/keep", { post_id: Number(b.dataset.keep) }, kp?.status === "dup" ? "Переслано в групу" : "Переслано. Категорія запам’ятала виняток"); loadPosts(); }
   else if ((b = t("[data-open]"))) { const id = Number(b.dataset.open); openCat = openCat === id ? null : id; if (openCat) { delete previews[id]; loadPreview(id); } render(); }
   else if ((b = t("[data-delcat]"))) {
     const id = Number(b.dataset.delcat);
@@ -508,7 +558,7 @@ function bind() {
       if (filter === "posts" || filter === "filters" || /^\d+$/.test(filter)) loadPosts();
     }
     const tt = e.target.closest("[data-tt]");
-    if (tt) { topicTab = tt.dataset.tt; render(); if (topicTab === "posts") loadPosts(); }
+    if (tt) { topicTab = tt.dataset.tt; render(); if (topicTab !== "sources") loadPosts(); }
     if (e.target.closest("#pview")) onSpecialClick(e);
     const act = e.target.closest(".act[data-act]");
     if (act) rowAction(act.dataset.act, Number(act.dataset.id));
