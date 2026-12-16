@@ -43,7 +43,11 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate 
         webView.load(URLRequest(url: Settings.serverURL, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
+    private var offline = false
+    private var retry: DispatchWorkItem?
+
     func show() {
+        if offline { reload() }
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -82,11 +86,24 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate 
         showOffline(error)
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView.url?.host == Settings.serverURL.host { offline = false; retry?.cancel() }
+    }
+
     private func showOffline(_ error: Error) {
+        offline = true
+        // Server restarting or tunnel reconnecting: try again on our own while the window is open.
+        retry?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.offline, self.window?.isVisible == true else { return }
+            self.reload()
+        }
+        retry = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: item)
         let html = """
         <body style="background:#0b1433;color:#eef1ff;font:15px -apple-system;display:grid;place-items:center;height:90vh;text-align:center">
         <div><h2>Агрегатор недоступний</h2><p style="color:#9aa6d6">\(Settings.serverURL.absoluteString)<br>
-        Перевір, що сервер працює і є інтернет. Застосунок сам перепідключається за кілька секунд.</p>
+        Перевір, що сервер працює і є інтернет. Пробую знову кожні кілька секунд…</p>
         <p style="color:#9aa6d6;font-size:12px">\(error.localizedDescription)</p></div></body>
         """
         webView.loadHTMLString(html, baseURL: nil)
