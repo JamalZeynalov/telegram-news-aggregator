@@ -29,7 +29,7 @@ h1{font:800 20px/1 "Red Hat Display",sans-serif;margin:0;app-region:drag}
 .off .dot{background:var(--red)}
 body.web header{padding-left:18px}
 .grow{flex:1;app-region:drag;align-self:stretch}
-main{display:grid;grid-template-columns:240px minmax(0,1fr) 280px;height:calc(100% - 56px)}
+main{display:grid;grid-template-columns:240px minmax(0,1fr) 360px;height:calc(100% - 56px)}
 aside,section{overflow:auto}
 aside{border-right:1px solid var(--line);padding:14px 10px}
 .feed{border-left:1px solid var(--line);padding:16px}
@@ -82,9 +82,19 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .seg button.sel{background:var(--blue);font-weight:600}
 .thr{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--mute)}
 .thr input{flex:1;accent-color:var(--teal)}
-.thrs{display:grid;grid-template-columns:max-content minmax(80px,1fr) 3.2em;align-items:center;gap:10px 10px;margin-top:10px}
-.thrs .thr{display:contents}
-.thrs .thr b{text-align:right}
+.sl{margin-top:14px}
+.slh{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:var(--mute)}
+.slh b{color:var(--ink);font-size:13px}
+/* range with a percent scale under it and a bubble over the thumb while dragging */
+.rng{position:relative;display:block;padding-top:6px}
+.fthr .rng{flex:1}
+.rng input{display:block;width:100%;margin:0;accent-color:var(--teal);cursor:pointer}
+.rng .ticks{display:block;position:relative;height:16px;margin:2px 8px 0;font-size:10px;color:var(--mute)}
+.rng .ticks span{position:absolute;top:2px;transform:translateX(-50%)}
+.rng .ticks span::before{content:"";position:absolute;left:50%;top:-4px;width:1px;height:3px;background:var(--line)}
+.rng .bub{position:absolute;bottom:calc(100% - 4px);transform:translateX(-50%);background:var(--teal);color:var(--bg);font-weight:700;font-size:12px;padding:2px 7px;border-radius:7px;opacity:0;pointer-events:none;transition:opacity .12s;white-space:nowrap}
+.rng .bub::after{content:"";position:absolute;left:50%;top:100%;margin-left:-4px;border:4px solid transparent;border-top-color:var(--teal)}
+.rng.on .bub,.rng:hover .bub{opacity:1}
 .badge{font-size:11px;border-radius:6px;padding:1px 6px;margin-left:4px;white-space:nowrap}
 .badge.similar{background:#f7e46326;color:var(--sun)}
 .badge.dup{background:#e8452c26;color:#ff8a75}
@@ -191,16 +201,44 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
         <button data-m="off" role="radio">Вимк</button><button data-m="shadow" role="radio">Тест</button><button data-m="on" role="radio">Увімк</button>
       </div>
       <p id="ddHint"></p>
-      <div class="thrs">
-      <label class="thr">Схожість<input type="range" id="ddThr" min="0.6" max="0.95" step="0.01"><b id="ddThrV"></b></label>
-      <label class="thr" title="Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий">Схожість у межах 10 хв<input type="range" id="ddRec" min="0.5" max="0.95" step="0.01"><b id="ddRecV"></b></label>
-      </div>
+      <label class="sl"><span class="slh"><span>Схожість</span><b id="ddThrV"></b></span><input type="range" id="ddThr" min="0.5" max="0.95" step="0.01"></label>
+      <label class="sl" title="Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий"><span class="slh"><span>Схожість у межах 10 хвилин</span><b id="ddRecV"></b></span><input type="range" id="ddRec" min="0.5" max="0.95" step="0.01"></label>
     </div>
     <h3>Останні пересилання</h3><div id="feed"></div>
   </div>
 </main>
 <div class="toast" id="toast" role="status"></div>
 <script>
+// Every range input gets a percent scale and a live bubble (see .rng in the CSS).
+function enhanceRange(inp) {
+  if (inp.parentElement.classList.contains("rng")) return;
+  const wrap = document.createElement("span"); wrap.className = "rng";
+  inp.replaceWith(wrap); wrap.appendChild(inp);
+  const bub = document.createElement("span"); bub.className = "bub"; wrap.appendChild(bub);
+  const ticks = document.createElement("span"); ticks.className = "ticks"; wrap.appendChild(ticks);
+  const min = Number(inp.min), max = Number(inp.max);
+  for (let v = Math.ceil(min * 10) / 10; v <= max + 1e-9; v += 0.1) {
+    const t = document.createElement("span");
+    t.style.left = ((v - min) / (max - min) * 100) + "%";
+    t.textContent = Math.round(v * 100) + "%";
+    ticks.appendChild(t);
+  }
+  const place = () => {
+    const p = (Number(inp.value) - min) / (max - min);
+    bub.style.left = `calc(${p * 100}% + ${8 - p * 16}px)`;  // follow the 16px thumb
+    bub.textContent = Math.round(inp.value * 100) + "%";
+  };
+  inp.addEventListener("input", place);
+  inp.addEventListener("pointerdown", () => { place(); wrap.classList.add("on"); });
+  for (const ev of ["pointerup", "pointercancel", "blur", "change"]) inp.addEventListener(ev, () => wrap.classList.remove("on"));
+  inp.addEventListener("focus", () => { place(); wrap.classList.add("on"); });
+  new MutationObserver(place).observe(inp, { attributes: true, attributeFilter: ["value"] });
+  place();
+  inp._place = place;
+}
+new MutationObserver(() => document.querySelectorAll('input[type="range"]').forEach(enhanceRange))
+  .observe(document.documentElement, { childList: true, subtree: true });
+document.querySelectorAll('input[type="range"]').forEach(enhanceRange);
 {
 const DIR = "~/PycharmProjects/telegram-news-aggregator";
 const AGENT = "com.newsagg.aggregator";
@@ -605,6 +643,7 @@ function renderDedup() {
   $("ddThrV").textContent = Math.round($("ddThr").value * 100) + "%";
   if (document.activeElement !== $("ddRec")) $("ddRec").value = data.dedup.recent_threshold;
   $("ddRecV").textContent = Math.round($("ddRec").value * 100) + "%";
+  for (const id of ["ddThr", "ddRec"]) $(id)._place?.();
 }
 async function setDedup(body) {
   try { data.dedup = await api("/dedup", body); renderDedup(); }
