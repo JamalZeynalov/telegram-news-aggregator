@@ -7,10 +7,14 @@ POST /topics/delete    {"id": int}            the Telegram group stays
 POST /hide             {"source_id": int, "hidden": bool}   hide from the app only
 POST /leave            {"source_id": int}     leave the channel/group in Telegram
 POST /mute             {"source_id": int, "muted": bool}    archive, silence, auto-read
-POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99}
+GET  /posts            recent posts (sent, flagged, filtered) and the filters
+POST /filters          {"kind": "keyword", "text": str} | {"kind": "semantic", "post_id" | "link" | "text": ...}
+POST /filters/delete   {"id": int}
+POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99, "filter_threshold": 0.3..0.95}
 """
 
 import collections
+import re
 import logging
 import os
 import secrets
@@ -18,6 +22,7 @@ import time
 from dataclasses import dataclass
 from typing import Awaitable, Callable
 
+import numpy as np
 from aiohttp import web
 from telethon import TelegramClient, utils
 from telethon.tl.functions.channels import JoinChannelRequest
@@ -43,6 +48,7 @@ class Deps:
     me: str
     bot: str
     set_muted: Callable[[object, bool], Awaitable[None]]
+    dedup: "dedup.Dedup"
 
 
 def load_token(path: str) -> str:
@@ -110,7 +116,11 @@ def make_app(d: Deps, token: str) -> web.Application:
         return {
             "mode": d.store.get_setting("dedup_mode") or dedup.DEFAULT_MODE,
             "threshold": float(d.store.get_setting("dedup_threshold") or dedup.DEFAULT_THRESHOLD),
+            "filter_threshold": filter_threshold(),
         }
+
+    def filter_threshold() -> float:
+        return float(d.store.get_setting("filter_threshold") or dedup.DEFAULT_FILTER_THRESHOLD)
 
     async def set_dedup(request):
         body = await request.json()
@@ -120,7 +130,57 @@ def make_app(d: Deps, token: str) -> web.Application:
             d.store.set_setting("dedup_mode", body["mode"])
         if "threshold" in body:
             d.store.set_setting("dedup_threshold", str(min(0.99, max(0.5, float(body["threshold"])))))
+        if "filter_threshold" in body:
+            d.store.set_setting("filter_threshold",
+                                str(min(0.95, max(0.3, float(body["filter_threshold"])))))
         return web.json_response(dedup_state())
+
+    async def posts(request):
+        return web.json_response({"posts": d.dedup.recent_posts(), "filters": d.dedup.filters(),
+                                  "dedup": dedup_state()})
+
+    async def text_from_link(link: str) -> str:
+        m = re.search(r"t\.me/(?:c/(\d+)|([A-Za-z0-9_]{4,}))/(?:\d+/)?(\d+)", link)
+        if not m:
+            raise ValueError("це не посилання на пост у Telegram")
+        chat = int(f"-100{m[1]}") if m[1] else m[2]
+        msg = await d.client.get_messages(chat, ids=int(m[3]))
+        if not msg or not msg.message:
+            raise ValueError("у цьому пості немає тексту")
+        return msg.message
+
+    async def add_filter(request):
+        body = await request.json()
+        try:
+            if body.get("kind") == "keyword":
+                fid = d.dedup.add_keyword(str(body.get("text", "")))
+            else:
+                if body.get("post_id"):
+                    text = d.dedup.post_text(int(body["post_id"])) or ""
+                elif body.get("link"):
+                    text = await text_from_link(str(body["link"]))
+                else:
+                    text = str(body.get("text", ""))
+                fid = await d.dedup.add_semantic(text)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"id": fid, "would_match": would_match(fid)})
+
+    def would_match(fid: int) -> int:
+        """How many of the recent posts this filter would have stopped."""
+        row = d.dedup.db.execute("SELECT kind, label, vector FROM filters WHERE id=?", (fid,)).fetchone()
+        kind, label, vec = row
+        n = 0
+        for text, pvec in d.dedup.db.execute("SELECT text, vector FROM posts"):
+            if kind == "keyword":
+                n += label in (text or "").lower()
+            elif pvec is not None:
+                n += float(np.frombuffer(vec, np.float32) @ np.frombuffer(pvec, np.float32)) >= filter_threshold()
+        return n
+
+    async def delete_filter(request):
+        d.dedup.delete_filter(int((await request.json())["id"]))
+        return web.json_response({"ok": True})
 
     async def route(request):
         body = await request.json()
@@ -194,6 +254,9 @@ def make_app(d: Deps, token: str) -> web.Application:
         web.post("/leave", leave),
         web.post("/dedup", set_dedup),
         web.post("/mute", mute),
+        web.get("/posts", posts),
+        web.post("/filters", add_filter),
+        web.post("/filters/delete", delete_filter),
     ])
     return app
 

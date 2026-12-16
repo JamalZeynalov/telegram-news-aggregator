@@ -128,41 +128,53 @@ async def add_to_note(topic: Topic, match: dd.Match, line: str) -> None:
 async def deliver(topic: Topic, chat, messages) -> None:
     title = utils.get_display_name(chat)
     source_link = post_link(chat, messages[0].id)
+    raw_text = "\n".join(m.message for m in messages if m.message)
     mode, threshold = dedup_settings()
-    sig = match = None
-    if mode != "off":
-        try:
-            sig = await dedup.signature(client, messages)
+    filter_threshold = float(store.get_setting("filter_threshold") or dd.DEFAULT_FILTER_THRESHOLD)
+    sig = dd.Signature(text="")
+    match = blocked = None
+    try:
+        sig = await dedup.signature(client, messages)
+        blocked = dedup.check_filters(raw_text, sig, filter_threshold)
+        if not blocked and mode != "off":
             match = dedup.find(topic.id, chat.id, sig, threshold)
-        except Exception:
-            log.exception("dedup check failed")
+    except Exception:
+        log.exception("dedup check failed")
     pct = f"{match.score:.0%}" if match else ""
+    fwd_id, reason = 0, None
 
-    if match and mode == "on":
+    if blocked:
+        status, reason = "filtered", blocked[0]
+    elif match and mode == "on":
         try:
             await add_to_note(topic, match, f"• {title} · {pct} · {source_link}")
         except Exception:
             log.exception("dedup note failed")
-        status = "dup"
+        status, reason = "dup", f"як у «{match.source_title}» ({pct})"
     else:
         fwd_id = await forward(topic, chat, messages)
+        status = "similar" if match else "sent"
         if match:  # shadow mode: forward anyway and flag it
             kind = "картинка" if match.kind == "image" else "текст"
+            reason = f"схоже на «{match.source_title}» ({pct})"
             await bot.send_message(
                 topic.chat_id,
                 f"🔁 Схоже на пост від «{match.source_title}» ({kind}, {pct})\n"
                 f"{group_link(match.fwd_chat, match.fwd_msg)}",
                 reply_to=fwd_id, link_preview=False)
-        if sig is not None:
-            dedup.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig)
-        status = "similar" if match else ""
+    try:
+        dedup.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig,
+                       raw_text=raw_text, status=status, reason=reason)
+    except Exception:
+        log.exception("could not store the post")
 
     await client.send_read_acknowledge(chat, max_id=max(m.id for m in messages))
     log.info("%s → %s #%s%s", title, topic.name, messages[0].id,
-             f" [{status} {pct} ~ {match.source_title}]" if match else "")
-    api.activity.append({"t": time.time(), "source": title, "topic": topic.name, "status": status,
-                         "score": match.score if match else None,
-                         "like": match.source_title if match else None})
+             f" [{status}: {reason}]" if reason else "")
+    api.activity.append({"t": time.time(), "source": title, "topic": topic.name,
+                         "status": "" if status == "sent" else status,
+                         "score": blocked[1] if blocked else match.score if match else None,
+                         "like": reason})
 
 
 def is_source_post(event) -> bool:
@@ -279,7 +291,7 @@ async def run() -> None:
     await api.start(api.Deps(
         client=client, store=store, archive_and_mute=archive_and_mute,
         create_group=create_group, me=utils.get_display_name(me), bot=bot_me.username,
-        set_muted=set_muted,
+        set_muted=set_muted, dedup=dedup,
     ), api.load_token(os.path.join(HERE, ".api_token")))
     asyncio.create_task(dedup.load_model())
     log.info("Listening… manage topics via @%s", bot_me.username)

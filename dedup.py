@@ -33,6 +33,7 @@ IMAGE_MAX_DISTANCE = 6      # Hamming distance between 64-bit perceptual hashes
 MODES = ("off", "shadow", "on")
 DEFAULT_MODE = "shadow"
 DEFAULT_THRESHOLD = 0.80
+DEFAULT_FILTER_THRESHOLD = 0.55  # topics like "missing person" vary a lot in wording
 
 _URL = re.compile(r"https?://\S+|t\.me/\S+|www\.\S+")
 _TAG = re.compile(r"[@#]\w+")
@@ -89,8 +90,21 @@ class Dedup:
                 phash INTEGER
             );
             CREATE INDEX IF NOT EXISTS posts_topic_ts ON posts(topic_id, ts);
+            CREATE TABLE IF NOT EXISTS filters (
+                id INTEGER PRIMARY KEY,
+                kind TEXT NOT NULL,          -- "semantic" | "keyword"
+                label TEXT NOT NULL,         -- keyword, or the start of the example post
+                vector BLOB,
+                created REAL NOT NULL,
+                hits INTEGER NOT NULL DEFAULT 0
+            );
             """
         )
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(posts)")}
+        for col, decl in (("text", "TEXT"), ("status", "TEXT NOT NULL DEFAULT 'sent'"),
+                          ("reason", "TEXT")):
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE posts ADD COLUMN {col} {decl}")
 
     # ---------- model ----------
 
@@ -145,7 +159,8 @@ class Dedup:
             return None
         rows = self.db.execute(
             """SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash
-               FROM posts WHERE topic_id=? AND source_id<>? AND ts>? ORDER BY ts DESC""",
+               FROM posts WHERE topic_id=? AND source_id<>? AND ts>? AND status IN ('sent', 'similar')
+               ORDER BY ts DESC""",
             (topic_id, source_id, time.time() - WINDOW),
         ).fetchall()
         best: Match | None = None
@@ -163,15 +178,17 @@ class Dedup:
         return best
 
     def remember(self, topic_id: int, source_id: int, source_title: str, source_link: str,
-                 fwd_chat: int, fwd_msg: int, sig: Signature) -> None:
+                 fwd_chat: int, fwd_msg: int, sig: Signature, raw_text: str = "",
+                 status: str = "sent", reason: str | None = None) -> None:
         # SQLite INTEGER is signed 64-bit: store the hash as signed.
         ph = None if sig.phash is None else (sig.phash - 2**64 if sig.phash >= 2**63 else sig.phash)
         self.db.execute(
             """INSERT INTO posts (topic_id, ts, source_id, source_title, source_link,
-                                  fwd_chat, fwd_msg, vector, phash)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                  fwd_chat, fwd_msg, vector, phash, text, status, reason)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (topic_id, time.time(), source_id, source_title, source_link, fwd_chat, fwd_msg,
-             None if sig.vector is None else sig.vector.tobytes(), ph),
+             None if sig.vector is None else sig.vector.tobytes(), ph, raw_text[:1500],
+             status, reason),
         )
         self.db.execute("DELETE FROM posts WHERE ts<?", (time.time() - WINDOW,))
         self.db.commit()
@@ -179,3 +196,67 @@ class Dedup:
     def set_note(self, post_id: int, note_msg: int) -> None:
         self.db.execute("UPDATE posts SET note_msg=? WHERE id=?", (note_msg, post_id))
         self.db.commit()
+
+    # ---------- filters: never forward posts like these ----------
+
+    def filters(self) -> list[dict]:
+        return [{"id": i, "kind": k, "label": lb, "created": c, "hits": h}
+                for i, k, lb, c, h in self.db.execute(
+                    "SELECT id, kind, label, created, hits FROM filters ORDER BY created DESC")]
+
+    def has_filters(self) -> bool:
+        return self.db.execute("SELECT 1 FROM filters LIMIT 1").fetchone() is not None
+
+    async def add_semantic(self, text: str) -> int:
+        vec = await self.embed(clean_text(text))
+        if vec is None:
+            raise ValueError("текст закороткий або модель ще не завантажилась")
+        label = re.sub(r"\s+", " ", text).strip()[:120]
+        return self._add("semantic", label, vec.tobytes())
+
+    def add_keyword(self, word: str) -> int:
+        word = word.strip().lower()
+        if len(word) < 3:
+            raise ValueError("ключове слово має бути від 3 символів")
+        return self._add("keyword", word, None)
+
+    def _add(self, kind: str, label: str, vector: bytes | None) -> int:
+        cur = self.db.execute("INSERT INTO filters (kind, label, vector, created) VALUES (?, ?, ?, ?)",
+                              (kind, label, vector, time.time()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def delete_filter(self, filter_id: int) -> None:
+        self.db.execute("DELETE FROM filters WHERE id=?", (filter_id,))
+        self.db.commit()
+
+    def check_filters(self, raw_text: str, sig: Signature, threshold: float) -> tuple[str, float] | None:
+        """(reason, score) when the post matches a filter."""
+        low = (raw_text or "").lower()
+        for fid, kind, label, vec in self.db.execute("SELECT id, kind, label, vector FROM filters"):
+            if kind == "keyword":
+                hit, score = label in low, 1.0
+            elif sig.vector is not None and vec is not None:
+                score = float(np.frombuffer(vec, dtype=np.float32) @ sig.vector)
+                hit = score >= threshold
+            else:
+                continue
+            if hit:
+                self.db.execute("UPDATE filters SET hits = hits + 1 WHERE id=?", (fid,))
+                self.db.commit()
+                return (f"«{label[:40]}»" if kind == "keyword" else f"схоже на «{label[:40]}…»"), score
+        return None
+
+    def recent_posts(self, limit: int = 150) -> list[dict]:
+        rows = self.db.execute(
+            """SELECT p.id, p.ts, t.name, p.source_title, p.source_link, p.fwd_chat, p.fwd_msg,
+                      p.text, p.status, p.reason
+               FROM posts p LEFT JOIN topics t ON t.id = p.topic_id
+               ORDER BY p.ts DESC LIMIT ?""", (limit,)).fetchall()
+        return [{"id": i, "t": ts, "topic": tn, "source": src, "source_link": sl,
+                 "group_chat": fc, "group_msg": fm, "text": tx or "", "status": st, "reason": rs}
+                for i, ts, tn, src, sl, fc, fm, tx, st, rs in rows]
+
+    def post_text(self, post_id: int) -> str | None:
+        row = self.db.execute("SELECT text FROM posts WHERE id=?", (post_id,)).fetchone()
+        return row[0] if row else None
