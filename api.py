@@ -6,6 +6,7 @@ POST /topics           {"name": str}          creates a Telegram group + topic
 POST /topics/delete    {"id": int}            the Telegram group stays
 POST /hide             {"source_id": int, "hidden": bool}   hide from the app only
 POST /leave            {"source_id": int}     leave the channel/group in Telegram
+POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99}
 """
 
 import collections
@@ -21,13 +22,14 @@ from telethon import TelegramClient, utils
 from telethon.tl.functions.channels import JoinChannelRequest
 from telethon.tl.types import Channel
 
+import dedup
 from storage import Storage
 
 log = logging.getLogger("api")
 PORT = 8765
 SOURCES_TTL = 60  # seconds the dialog list is cached
 
-# Filled by the forwarder: (unix time, source title, topic name).
+# Filled by the forwarder: dicts with t, source, topic, status, score, like.
 activity: collections.deque = collections.deque(maxlen=60)
 
 
@@ -95,8 +97,25 @@ def make_app(d: Deps, token: str) -> web.Application:
             "me": d.me, "bot": d.bot, "started_at": started,
             "topics": [{"id": t.id, "name": t.name, "count": n} for t, n in d.store.topics()],
             "sources": await sources(refresh),
-            "activity": [{"t": t, "source": s, "topic": tp} for t, s, tp in reversed(activity)],
+            "activity": list(reversed(activity)),
+            "dedup": dedup_state(),
         })
+
+    def dedup_state() -> dict:
+        return {
+            "mode": d.store.get_setting("dedup_mode") or dedup.DEFAULT_MODE,
+            "threshold": float(d.store.get_setting("dedup_threshold") or dedup.DEFAULT_THRESHOLD),
+        }
+
+    async def set_dedup(request):
+        body = await request.json()
+        if "mode" in body:
+            if body["mode"] not in dedup.MODES:
+                return web.json_response({"error": "bad mode"}, status=400)
+            d.store.set_setting("dedup_mode", body["mode"])
+        if "threshold" in body:
+            d.store.set_setting("dedup_threshold", str(min(0.99, max(0.5, float(body["threshold"])))))
+        return web.json_response(dedup_state())
 
     async def route(request):
         body = await request.json()
@@ -155,6 +174,7 @@ def make_app(d: Deps, token: str) -> web.Application:
         web.post("/topics/delete", delete_topic),
         web.post("/hide", hide),
         web.post("/leave", leave),
+        web.post("/dedup", set_dedup),
     ])
     return app
 
