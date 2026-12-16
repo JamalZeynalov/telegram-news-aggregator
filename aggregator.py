@@ -148,6 +148,9 @@ async def forward(topic: Topic, chat, messages) -> int:
 
 
 async def deliver(topic: Topic, chat, messages) -> None:
+    if dedup.seen(topic.id, chat.id, messages[0].id):
+        log.info("skip replayed %s #%s", utils.get_display_name(chat), messages[0].id)
+        return
     title = utils.get_display_name(chat)
     source_link = post_link(chat, messages[0].id)
     raw_text = "\n".join(m.message for m in messages if m.message)

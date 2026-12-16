@@ -80,6 +80,7 @@ class Dedup:
         self.db = db
         self.models_dir = models_dir
         self.model = None
+        self.model_loaded = asyncio.Event()  # set when loading ends, even if it failed
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS posts (
@@ -142,8 +143,17 @@ class Dedup:
             log.info("Dedup model ready")
         except Exception:
             log.exception("Dedup model failed to load; text dedup disabled")
+        finally:
+            self.model_loaded.set()
 
     async def embed(self, text: str) -> np.ndarray | None:
+        # Right after a restart Telegram replays recent posts before the model is up:
+        # wait for it, or those posts slip past the filters and dedup.
+        if self.model is None and not self.model_loaded.is_set():
+            try:
+                await asyncio.wait_for(self.model_loaded.wait(), 180)
+            except asyncio.TimeoutError:
+                pass
         if self.model is None or len(text) < MIN_EMBED:
             return None
         vec = await asyncio.get_running_loop().run_in_executor(
@@ -202,6 +212,14 @@ class Dedup:
                 if score >= bar and (not best or score > best.score):
                     best = Match(pid, "text", score, title, fchat, fmsg, note)
         return best
+
+    def seen(self, topic_id: int, source_id: int, msg_id: int) -> bool:
+        """Already handled this message (Telegram replays updates after a reconnect)."""
+        return self.db.execute(
+            """SELECT 1 FROM posts WHERE topic_id=? AND source_id=? AND ts>?
+               AND ',' || src_msgs || ',' LIKE ? LIMIT 1""",
+            (topic_id, source_id, time.time() - WINDOW, f"%,{msg_id},%"),
+        ).fetchone() is not None
 
     def remember(self, topic_id: int, source_id: int, source_title: str, source_link: str,
                  fwd_chat: int, fwd_msg: int, sig: Signature, raw_text: str = "",
