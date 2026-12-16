@@ -48,10 +48,12 @@ section{padding:16px 20px}
 .title-row{display:flex;align-items:baseline;gap:12px;margin:4px 0 14px}
 h2{font:800 28px/1.05 "Red Hat Display",sans-serif;margin:0}
 .title-row span{color:var(--mute)}
-.row{display:grid;grid-template-columns:28px minmax(0,1fr) 190px 168px;gap:12px;align-items:center;padding:9px 10px;border-radius:12px}
+.row{display:grid;grid-template-columns:28px minmax(0,1fr) 190px 250px;gap:12px;align-items:center;padding:9px 10px;border-radius:12px}
 .row:hover{background:var(--panel)}
 .ico{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-size:13px;font-weight:600;background:var(--line);color:var(--mute)}
 .ico.ch{background:#3b4fd833;color:#9fb0ff}
+.ico.bot{background:#4fc1c626;color:var(--teal)}
+.mutedtag{font-size:13px;color:var(--mute)}
 .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .u{font-size:12px;color:var(--mute)}
 select{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 10px;min-height:36px;font-size:14px;width:100%}
@@ -100,6 +102,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
   <aside>
     <button class="nav" data-f="all"><span class="sw" style="background:var(--mute)"></span>Усі джерела<span class="n" id="nAll"></span></button>
     <button class="nav" data-f="free"><span class="sw" style="background:var(--line)"></span>Нерозподілені<span class="n" id="nFree"></span></button>
+    <button class="nav" data-f="muted"><span class="sw" style="background:var(--mute);opacity:.45"></span>Заглушені<span class="n" id="nMuted"></span></button>
     <button class="nav" data-f="hidden"><span class="sw" style="border:1px dashed var(--mute)"></span>Приховані<span class="n" id="nHidden"></span></button>
     <div class="label">Теми</div>
     <div id="topics"></div>
@@ -110,7 +113,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
     <div class="bar">
       <input type="search" id="q" placeholder="Пошук за назвою або @username  (⌘F)" aria-label="Пошук">
       <div class="chips" id="kinds">
-        <button class="chip sel" data-k="">Усі</button><button class="chip" data-k="channel">Канали</button><button class="chip" data-k="group">Групи</button>
+        <button class="chip sel" data-k="">Усі</button><button class="chip" data-k="channel">Канали</button><button class="chip" data-k="group">Групи</button><button class="chip" data-k="bot">Боти</button>
       </div>
     </div>
     <div id="list"></div>
@@ -214,22 +217,23 @@ function topicColor(id) {
 
 function render() {
   $("ui").hidden = false; $("gate").hidden = true;
-  const shown = data.sources.filter((s) => !s.hidden);
+  const shown = data.sources.filter((s) => !s.hidden && !s.muted);
   $("nAll").textContent = shown.length;
   $("nFree").textContent = shown.filter((s) => !s.topic_id).length;
-  $("nHidden").textContent = data.sources.length - shown.length;
+  $("nMuted").textContent = data.sources.filter((s) => s.muted).length;
+  $("nHidden").textContent = data.sources.filter((s) => s.hidden && !s.muted).length;
   $("topics").innerHTML = data.topics.map((t) =>
     `<button class="nav" data-f="${t.id}"><span class="sw" style="background:${topicColor(t.id)}"></span>${esc(t.name)}<span class="n">${t.count}</span></button>`).join("");
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("sel", b.dataset.f === String(filter)));
 
   const topic = data.topics.find((t) => String(t.id) === String(filter));
-  $("viewTitle").textContent = topic ? topic.name : ({free: "Нерозподілені", hidden: "Приховані"})[filter] || "Усі джерела";
+  $("viewTitle").textContent = topic ? topic.name : ({free: "Нерозподілені", hidden: "Приховані", muted: "Заглушені"})[filter] || "Усі джерела";
   $("delTopic").hidden = !topic;
   $("delTopic").textContent = confirmDel ? "Точно видалити? Натисни ще раз" : "Видалити тему";
 
   const q = $("q").value.trim().toLowerCase().replace(/^@/, "");
   const rows = data.sources.filter((s) =>
-    (filter === "hidden" ? s.hidden : !s.hidden &&
+    (filter === "muted" ? s.muted : filter === "hidden" ? s.hidden && !s.muted : !s.hidden && !s.muted &&
       (filter === "all" || (filter === "free" ? !s.topic_id : String(s.topic_id) === String(filter)))) &&
     (!kind || s.kind === kind) &&
     (!q || s.title.toLowerCase().includes(q) || (s.username || "").toLowerCase().includes(q)))
@@ -238,15 +242,24 @@ function render() {
 
   const opts = (sel) => `<option value="">— не в агрегаторі —</option>` +
     data.topics.map((t) => `<option value="${t.id}"${t.id === sel ? " selected" : ""}>${esc(t.name)}</option>`).join("");
-  $("list").innerHTML = rows.length ? rows.map((s) => `
+  const KIND = { channel: ["К", "Канал", "приватний канал", "ch"], group: ["Г", "Група", "група", ""], bot: ["Б", "Бот", "бот", "bot"] };
+  $("list").innerHTML = rows.length ? rows.map((s) => {
+    const [letter, name, fallback, cls] = KIND[s.kind] || KIND.group;
+    const pick = s.muted ? `<span class="mutedtag">🔕 читається автоматично</span>`
+      : s.kind === "bot" ? `<span class="mutedtag">—</span>`
+      : `<select data-id="${s.id}" aria-label="Тема для ${esc(s.title)}" class="${s.topic_id ? "set" : ""}" style="--c:${s.topic_id ? topicColor(s.topic_id) : "transparent"}">${opts(s.topic_id)}</select>`;
+    const acts = s.muted ? `<button class="act" data-act="unmute" data-id="${s.id}">Розглушити</button>`
+      : s.topic_id ? "" : `
+        <button class="act" data-act="mute" data-id="${s.id}" title="В архів, без звуку, усе одразу прочитане">Заглушити</button>
+        <button class="act" data-act="${s.hidden ? "show" : "hide"}" data-id="${s.id}">${s.hidden ? "Показати" : "Приховати"}</button>`;
+    return `
     <div class="row">
-      <div class="ico ${s.kind === "channel" ? "ch" : ""}" title="${s.kind === "channel" ? "Канал" : "Група"}">${s.kind === "channel" ? "К" : "Г"}</div>
-      <div><div class="t">${esc(s.title)}</div><div class="u">${s.username ? "@" + esc(s.username) : s.kind === "channel" ? "приватний канал" : "група"}</div></div>
-      <select data-id="${s.id}" aria-label="Тема для ${esc(s.title)}" class="${s.topic_id ? "set" : ""}" style="--c:${s.topic_id ? topicColor(s.topic_id) : "transparent"}">${opts(s.topic_id)}</select>
-      <div class="acts">${s.topic_id ? "" : `
-        <button class="act" data-act="${s.hidden ? "show" : "hide"}" data-id="${s.id}">${s.hidden ? "Показати" : "Приховати"}</button>
+      <div class="ico ${cls}" title="${name}">${letter}</div>
+      <div><div class="t">${esc(s.title)}</div><div class="u">${s.username ? "@" + esc(s.username) : fallback}</div></div>
+      ${pick}
+      <div class="acts">${acts}${s.topic_id || s.muted ? "" : `
         <button class="act warn${armedLeave === s.id ? " armed" : ""}" data-act="leave" data-id="${s.id}">${armedLeave === s.id ? "Точно вийти?" : "Покинути"}</button>`}</div>
-    </div>`).join("") : `<div class="empty">Нічого не знайдено.</div>`;
+    </div>`; }).join("") : `<div class="empty">Нічого не знайдено.</div>`;
 
   renderDedup();
   $("feed").innerHTML = data.activity.length ? data.activity.slice(0, 40).map((a) => {
@@ -281,6 +294,10 @@ async function rowAction(act, id) {
   armedLeave = null;
   try {
     if (act === "leave") { await api("/leave", { source_id: id }); toast(`Ти вийшов з «${src.title}»`); }
+    else if (act === "mute" || act === "unmute") {
+      await api("/mute", { source_id: id, muted: act === "mute" });
+      toast(act === "mute" ? `«${src.title}» заглушено: архів, без звуку, усе прочитане` : `«${src.title}» повернуто в список чатів`);
+    }
     else { await api("/hide", { source_id: id, hidden: act === "hide" }); toast(act === "hide" ? `«${src.title}» приховано` : `«${src.title}» знову видно`); }
   } catch (err) { toast("Не вдалося: " + err.message); }
   await load();

@@ -23,6 +23,7 @@ class Storage:
                 chat_id INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS hidden (chat_id INTEGER PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS muted (chat_id INTEGER PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS routes (
                 channel_id INTEGER PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -87,6 +88,7 @@ class Storage:
             "INSERT OR REPLACE INTO routes VALUES (?, ?, ?)",
             (channel_id, title, topic.id),
         )
+        self.db.execute("DELETE FROM muted WHERE chat_id=?", (channel_id,))
         self.db.commit()
 
     def remove_route(self, channel_id: int) -> bool:
@@ -122,6 +124,18 @@ class Storage:
             self.db.execute("INSERT OR IGNORE INTO hidden VALUES (?)", (chat_id,))
         else:
             self.db.execute("DELETE FROM hidden WHERE chat_id=?", (chat_id,))
+        self.db.commit()
+
+    def muted_ids(self) -> set[int]:
+        return {r[0] for r in self.db.execute("SELECT chat_id FROM muted")}
+
+    def set_muted(self, chat_id: int, muted: bool) -> None:
+        if muted:
+            self.db.execute("INSERT OR IGNORE INTO muted VALUES (?)", (chat_id,))
+            self.db.execute("DELETE FROM routes WHERE channel_id=?", (chat_id,))
+            self.db.execute("DELETE FROM hidden WHERE chat_id=?", (chat_id,))
+        else:
+            self.db.execute("DELETE FROM muted WHERE chat_id=?", (chat_id,))
         self.db.commit()
 
     def routed_ids(self) -> set[int]:

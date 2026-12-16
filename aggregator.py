@@ -21,8 +21,10 @@ from dotenv import load_dotenv
 from telethon import TelegramClient, events, utils
 from telethon.errors import ChatForwardsRestrictedError, FloodWaitError
 from telethon.tl.functions.account import UpdateNotifySettingsRequest
-from telethon.tl.functions.channels import CreateChannelRequest
-from telethon.tl.types import Channel, InputNotifyPeer, InputPeerNotifySettings
+from telethon.tl.functions.channels import CreateChannelRequest, EditAdminRequest
+from telethon.tl.types import (
+    Channel, ChatAdminRights, InputNotifyPeer, InputPeerNotifySettings, PeerChannel,
+)
 
 import api
 import bot_admin
@@ -36,6 +38,7 @@ API_ID = int(os.environ["TG_API_ID"])
 API_HASH = os.environ["TG_API_HASH"]
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 MUTE_FOREVER = 2**31 - 1
+RELAY_TITLE = "Агрегатор · буфер"
 ARCHIVE_FOLDER = 1
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.INFO)
@@ -66,7 +69,7 @@ async def copy_as_text(target: int, chat, messages):
     title = utils.get_display_name(chat)
     link = post_link(chat, messages[0].id)
     body = f"📰 {title}\n\n{text}\n\n{link}" if text else f"📰 {title}\n{link}"
-    return await client.send_message(target, body[:4096], link_preview=False)
+    return await bot.send_message(target, body[:4096], link_preview=False)
 
 
 def group_link(chat_id: int, msg_id: int) -> str:
@@ -80,27 +83,44 @@ def dedup_settings() -> tuple[str, float]:
 
 
 async def forward(topic: Topic, chat, messages) -> int:
-    """Forward (or copy) the post into the topic group; returns the new message id."""
+    """Post into the topic group *as the bot*, so it shows up unread for you.
+
+    Your account forwards the post into a private relay channel, the bot forwards
+    it from there (Telegram keeps the "Forwarded from <channel>" header), and the
+    relay copy is deleted. Returns the id of the message in the topic group.
+    """
     try:
-        sent = await client.forward_messages(topic.chat_id, messages)
-        return (sent[0] if isinstance(sent, list) else sent).id
+        relay = int(store.get_setting("relay_chat"))
+        sent = await client.forward_messages(relay, messages)
+        sent = sent if isinstance(sent, list) else [sent]
+        ids = [m.id for m in sent if m]
+        try:
+            out = await bot.forward_messages(
+                topic.chat_id, ids, from_peer=await bot.get_input_entity(PeerChannel(relay)))
+        finally:
+            await client.delete_messages(relay, ids)
+        return (out[0] if isinstance(out, list) else out).id
     except ChatForwardsRestrictedError:
         return (await copy_as_text(topic.chat_id, chat, messages)).id
     except FloodWaitError as e:
         log.warning("FloodWait %ss, retrying", e.seconds)
         await asyncio.sleep(e.seconds + 1)
         return await forward(topic, chat, messages)
+    except Exception:
+        log.exception("bot relay failed, forwarding from your account")
+        sent = await client.forward_messages(topic.chat_id, messages)
+        return (sent[0] if isinstance(sent, list) else sent).id
 
 
 async def add_to_note(topic: Topic, match: dd.Match, line: str) -> None:
     """'on' mode: one reply under the first post that lists every repeat."""
     if match.note_msg:
-        note = await client.get_messages(topic.chat_id, ids=match.note_msg)
+        note = await bot.get_messages(topic.chat_id, ids=match.note_msg)
         if note:
-            await client.edit_message(topic.chat_id, match.note_msg, f"{note.message}\n{line}"[:4096],
+            await bot.edit_message(topic.chat_id, match.note_msg, f"{note.message}\n{line}"[:4096],
                                       link_preview=False)
             return
-    note = await client.send_message(topic.chat_id, f"🔁 Також писали:\n{line}",
+    note = await bot.send_message(topic.chat_id, f"🔁 Також писали:\n{line}",
                                      reply_to=match.fwd_msg, link_preview=False)
     dedup.set_note(match.post_id, note.id)
 
@@ -128,7 +148,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
         fwd_id = await forward(topic, chat, messages)
         if match:  # shadow mode: forward anyway and flag it
             kind = "картинка" if match.kind == "image" else "текст"
-            await client.send_message(
+            await bot.send_message(
                 topic.chat_id,
                 f"🔁 Схоже на пост від «{match.source_title}» ({kind}, {pct})\n"
                 f"{group_link(match.fwd_chat, match.fwd_msg)}",
@@ -167,6 +187,33 @@ async def on_album(event):
         await deliver(topic, await event.get_chat(), event.messages)
 
 
+@client.on(events.NewMessage(incoming=True, func=lambda e: e.chat_id in muted))
+async def on_muted(event):
+    """Muted sources: never forwarded, read the moment anything arrives."""
+    await client.send_read_acknowledge(event.chat_id, max_id=event.id,
+                                       clear_mentions=True, clear_reactions=True)
+
+
+muted: set[int] = store.muted_ids()  # kept in sync by set_muted()
+
+
+async def set_muted(entity, on: bool) -> None:
+    """Mute: archive, silence, mark everything read. Unmute: back to the chat list."""
+    chat_id = utils.get_peer_id(entity)
+    store.set_muted(chat_id, on)
+    muted.clear()
+    muted.update(store.muted_ids())
+    if on:
+        await archive_and_mute(entity)
+        await client.send_read_acknowledge(entity, clear_mentions=True, clear_reactions=True)
+    else:
+        await client.edit_folder(entity, 0)
+        await client(UpdateNotifySettingsRequest(
+            peer=InputNotifyPeer(await client.get_input_entity(entity)),
+            settings=InputPeerNotifySettings(mute_until=0),
+        ))
+
+
 # ---------- helpers for the admin bot ----------
 
 async def archive_and_mute(channel: Channel) -> None:
@@ -179,7 +226,40 @@ async def archive_and_mute(channel: Channel) -> None:
 
 async def create_group(title: str, about: str) -> int:
     result = await client(CreateChannelRequest(title=title, about=about, megagroup=True))
-    return utils.get_peer_id(result.chats[0])
+    chat_id = utils.get_peer_id(result.chats[0])
+    await add_bot(chat_id)
+    return chat_id
+
+
+async def add_bot(chat_id: int) -> None:
+    """Make the bot an admin of a topic group or the relay channel (idempotent)."""
+    done = set(filter(None, (store.get_setting("bot_in") or "").split(",")))
+    if str(chat_id) in done:
+        return
+    entity = await client.get_entity(chat_id)
+    rights = (ChatAdminRights(delete_messages=True, pin_messages=True) if entity.megagroup else
+              ChatAdminRights(post_messages=True, edit_messages=True, delete_messages=True))
+    await client(EditAdminRequest(entity, BOT_USERNAME[0], rights, rank="агрегатор"))
+    store.set_setting("bot_in", ",".join(done | {str(chat_id)}))
+    log.info("Bot added to %s", utils.get_display_name(entity))
+
+
+BOT_USERNAME: list[str] = [""]
+
+
+async def ensure_relay() -> None:
+    """Private channel the bot forwards from, plus the bot in every topic group."""
+    if not store.get_setting("relay_chat"):
+        result = await client(CreateChannelRequest(
+            title=RELAY_TITLE, about="Технічний канал агрегатора, не видаляй.", broadcast=True))
+        relay = result.chats[0]
+        await archive_and_mute(relay)
+        store.set_setting("relay_chat", str(utils.get_peer_id(relay)))
+    for chat_id in [int(store.get_setting("relay_chat"))] + [t.chat_id for t, _ in store.topics()]:
+        try:
+            await add_bot(chat_id)
+        except Exception:
+            log.exception("could not add the bot to %s", chat_id)
 
 
 async def run() -> None:
@@ -194,9 +274,12 @@ async def run() -> None:
     ))
     await bot_admin.set_commands(bot)
     bot_me = await bot.get_me()
+    BOT_USERNAME[0] = bot_me.username
+    await ensure_relay()
     await api.start(api.Deps(
         client=client, store=store, archive_and_mute=archive_and_mute,
         create_group=create_group, me=utils.get_display_name(me), bot=bot_me.username,
+        set_muted=set_muted,
     ), api.load_token(os.path.join(HERE, ".api_token")))
     asyncio.create_task(dedup.load_model())
     log.info("Listening… manage topics via @%s", bot_me.username)

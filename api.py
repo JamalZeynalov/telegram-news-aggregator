@@ -6,6 +6,7 @@ POST /topics           {"name": str}          creates a Telegram group + topic
 POST /topics/delete    {"id": int}            the Telegram group stays
 POST /hide             {"source_id": int, "hidden": bool}   hide from the app only
 POST /leave            {"source_id": int}     leave the channel/group in Telegram
+POST /mute             {"source_id": int, "muted": bool}    archive, silence, auto-read
 POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99}
 """
 
@@ -41,6 +42,7 @@ class Deps:
     create_group: Callable[[str, str], Awaitable[int]]
     me: str
     bot: str
+    set_muted: Callable[[object, bool], Awaitable[None]]
 
 
 def load_token(path: str) -> str:
@@ -57,8 +59,8 @@ def make_app(d: Deps, token: str) -> web.Application:
 
     def own_chat_ids() -> set[int]:
         ids = {t.chat_id for t, _ in d.store.topics()}
-        control = d.store.get_setting("control_chat")
-        return ids | ({int(control)} if control else set())
+        extra = {d.store.get_setting(k) for k in ("control_chat", "relay_chat")}
+        return ids | {int(x) for x in extra if x}
 
     async def sources(refresh: bool) -> list[dict]:
         if refresh or time.time() - cache["at"] > SOURCES_TTL:
@@ -67,16 +69,19 @@ def make_app(d: Deps, token: str) -> web.Application:
                 {
                     "id": dlg.id,
                     "title": dlg.name,
-                    "kind": "channel" if dlg.is_channel and not dlg.is_group else "group",
+                    "kind": "bot" if dlg.is_user else
+                            "channel" if dlg.is_channel and not dlg.is_group else "group",
                     "username": getattr(dlg.entity, "username", None),
                     "archived": bool(dlg.archived),
                 }
                 async for dlg in d.client.iter_dialogs()
-                if (dlg.is_channel or dlg.is_group) and dlg.id not in own
+                if (dlg.is_channel or dlg.is_group or getattr(dlg.entity, "bot", False))
+                and dlg.id not in own and getattr(dlg.entity, "username", None) != d.bot
             ]
             cache["at"] = time.time()
-        routes, hidden = d.store.route_map(), d.store.hidden_ids()
-        return [{**s, "topic_id": routes.get(s["id"]), "hidden": s["id"] in hidden}
+        routes, hidden, muted = d.store.route_map(), d.store.hidden_ids(), d.store.muted_ids()
+        return [{**s, "topic_id": routes.get(s["id"]), "hidden": s["id"] in hidden,
+                 "muted": s["id"] in muted}
                 for s in cache["sources"]]
 
     @web.middleware
@@ -158,6 +163,19 @@ def make_app(d: Deps, token: str) -> web.Application:
         d.store.set_hidden(int(body["source_id"]), bool(body.get("hidden", True)))
         return web.json_response({"ok": True})
 
+    async def mute(request):
+        body = await request.json()
+        source_id = int(body["source_id"])
+        on = bool(body.get("muted", True))
+        entity = await d.client.get_entity(source_id)
+        if on and isinstance(entity, Channel) and entity.left:
+            await d.client(JoinChannelRequest(entity))
+        await d.set_muted(entity, on)
+        for s in cache["sources"]:
+            if s["id"] == source_id:
+                s["archived"] = on
+        return web.json_response({"ok": True})
+
     async def leave(request):
         source_id = int((await request.json())["source_id"])
         await d.client.delete_dialog(await d.client.get_entity(source_id))
@@ -175,6 +193,7 @@ def make_app(d: Deps, token: str) -> web.Application:
         web.post("/hide", hide),
         web.post("/leave", leave),
         web.post("/dedup", set_dedup),
+        web.post("/mute", mute),
     ])
     return app
 
