@@ -31,6 +31,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.poll() }
     }
 
+    // Dock icon click while the admin window is hidden or minimized.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        admin.show()
+        return true
+    }
+
     func applicationWillTerminate(_ note: Notification) {
         tunnel.stop()
     }

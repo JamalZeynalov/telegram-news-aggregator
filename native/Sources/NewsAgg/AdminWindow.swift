@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// The admin page, served by the aggregator, in a native window. The token is
 /// injected as window.NEWSAGG before the page's script runs.
-final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate {
+final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     private var webView: WKWebView!
 
     convenience init() {
@@ -15,9 +15,11 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate 
         window.title = "Агрегатор новин"
         window.minSize = NSSize(width: 760, height: 480)
         window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.fullScreenPrimary, .managed]  // green button = full screen
         window.setFrameAutosaveName("AdminWindow")
         if window.frame.origin == .zero { window.center() }
         self.init(window: window)
+        window.delegate = self
         build()
     }
 
@@ -48,6 +50,9 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate 
 
     func show() {
         if offline { reload() }
+        // A menu-bar-only app can't own a full-screen Space or show up in Cmd+Tab:
+        // be a regular app (Dock icon) while the admin window is open.
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -84,6 +89,10 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { showOffline(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         showOffline(error)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
