@@ -130,12 +130,11 @@ async def deliver(topic: Topic, chat, messages) -> None:
     source_link = post_link(chat, messages[0].id)
     raw_text = "\n".join(m.message for m in messages if m.message)
     mode, threshold = dedup_settings()
-    filter_threshold = float(store.get_setting("filter_threshold") or dd.DEFAULT_FILTER_THRESHOLD)
     sig = dd.Signature(text="")
     match = blocked = None
     try:
         sig = await dedup.signature(client, messages)
-        blocked = dedup.check_filters(raw_text, sig, filter_threshold)
+        blocked = dedup.check_filters(raw_text, sig)
         if not blocked and mode != "off":
             match = dedup.find(topic.id, chat.id, sig, threshold)
     except Exception:
@@ -164,7 +163,9 @@ async def deliver(topic: Topic, chat, messages) -> None:
                 reply_to=fwd_id, link_preview=False)
     try:
         dedup.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig,
-                       raw_text=raw_text, status=status, reason=reason)
+                       raw_text=raw_text, status=status, reason=reason,
+                       src_msgs=",".join(str(m.id) for m in messages),
+                       filter_cat=blocked[2] if blocked else None)
     except Exception:
         log.exception("could not store the post")
 
@@ -224,6 +225,21 @@ async def set_muted(entity, on: bool) -> None:
             peer=InputNotifyPeer(await client.get_input_entity(entity)),
             settings=InputPeerNotifySettings(mute_until=0),
         ))
+
+
+async def reforward(post: dict) -> int:
+    """The app's "important, forward it" on a filtered post."""
+    topic = store.topic_by_id(post["topic_id"])
+    if not topic:
+        raise ValueError("тему цього поста видалено")
+    ids = [int(x) for x in (post["src_msgs"] or "").split(",") if x]
+    if not ids:
+        raise ValueError("пост збережено до оновлення, переслати не можу")
+    chat = await client.get_entity(post["source_id"])
+    messages = [m for m in await client.get_messages(chat, ids=ids) if m]
+    if not messages:
+        raise ValueError("оригінальний пост видалено")
+    return await forward(topic, chat, messages)
 
 
 # ---------- helpers for the admin bot ----------
@@ -291,7 +307,7 @@ async def run() -> None:
     await api.start(api.Deps(
         client=client, store=store, archive_and_mute=archive_and_mute,
         create_group=create_group, me=utils.get_display_name(me), bot=bot_me.username,
-        set_muted=set_muted, dedup=dedup,
+        set_muted=set_muted, dedup=dedup, reforward=reforward,
     ), api.load_token(os.path.join(HERE, ".api_token")))
     asyncio.create_task(dedup.load_model())
     log.info("Listening… manage topics via @%s", bot_me.username)

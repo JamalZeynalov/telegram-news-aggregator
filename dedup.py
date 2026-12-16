@@ -28,12 +28,14 @@ log = logging.getLogger("dedup")
 
 MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 WINDOW = 48 * 3600          # compare with posts from the last 48 hours
-MIN_TEXT = 40               # shorter texts are too vague to compare
+KEEP_POSTS = 7 * 24 * 3600  # the app's post list and filter previews look back a week
+MIN_TEXT = 40               # shorter texts are too vague to call duplicates
+MIN_EMBED = 12              # but short ones ("Відбій тривоги") still work for filters
 IMAGE_MAX_DISTANCE = 6      # Hamming distance between 64-bit perceptual hashes
 MODES = ("off", "shadow", "on")
 DEFAULT_MODE = "shadow"
 DEFAULT_THRESHOLD = 0.80
-DEFAULT_FILTER_THRESHOLD = 0.55  # topics like "missing person" vary a lot in wording
+DEFAULT_FILTER_THRESHOLD = 0.78  # per category; the app shows what it would stop
 
 _URL = re.compile(r"https?://\S+|t\.me/\S+|www\.\S+")
 _TAG = re.compile(r"[@#]\w+")
@@ -90,6 +92,21 @@ class Dedup:
                 phash INTEGER
             );
             CREATE INDEX IF NOT EXISTS posts_topic_ts ON posts(topic_id, ts);
+            CREATE TABLE IF NOT EXISTS categories (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                threshold REAL NOT NULL,
+                hits INTEGER NOT NULL DEFAULT 0,
+                created REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS examples (
+                id INTEGER PRIMARY KEY,
+                category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+                polarity TEXT NOT NULL,      -- "block": stop posts like this; "keep": let these through
+                text TEXT NOT NULL,
+                vector BLOB NOT NULL,
+                created REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS filters (
                 id INTEGER PRIMARY KEY,
                 kind TEXT NOT NULL,          -- "semantic" | "keyword"
@@ -102,9 +119,10 @@ class Dedup:
         )
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(posts)")}
         for col, decl in (("text", "TEXT"), ("status", "TEXT NOT NULL DEFAULT 'sent'"),
-                          ("reason", "TEXT")):
+                          ("reason", "TEXT"), ("src_msgs", "TEXT"), ("filter_cat", "INTEGER")):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE posts ADD COLUMN {col} {decl}")
+        self.migrate_old_filters()
 
     # ---------- model ----------
 
@@ -120,7 +138,7 @@ class Dedup:
             log.exception("Dedup model failed to load; text dedup disabled")
 
     async def embed(self, text: str) -> np.ndarray | None:
-        if self.model is None or len(text) < MIN_TEXT:
+        if self.model is None or len(text) < MIN_EMBED:
             return None
         vec = await asyncio.get_running_loop().run_in_executor(
             None, lambda: next(iter(self.model.embed([text[:2000]]))))
@@ -155,7 +173,7 @@ class Dedup:
     # ---------- lookup / remember ----------
 
     def find(self, topic_id: int, source_id: int, sig: Signature, threshold: float) -> Match | None:
-        if sig.vector is None and sig.phash is None:
+        if (sig.vector is None or len(sig.text) < MIN_TEXT) and sig.phash is None:
             return None
         rows = self.db.execute(
             """SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash
@@ -171,7 +189,7 @@ class Dedup:
                     score = 1 - dist / 64
                     if not best or score > best.score:
                         best = Match(pid, "image", score, title, fchat, fmsg, note)
-            if sig.vector is not None and vec is not None:
+            if sig.vector is not None and vec is not None and len(sig.text) >= MIN_TEXT:
                 score = float(np.frombuffer(vec, dtype=np.float32) @ sig.vector)
                 if score >= threshold and (not best or score > best.score):
                     best = Match(pid, "text", score, title, fchat, fmsg, note)
@@ -179,18 +197,20 @@ class Dedup:
 
     def remember(self, topic_id: int, source_id: int, source_title: str, source_link: str,
                  fwd_chat: int, fwd_msg: int, sig: Signature, raw_text: str = "",
-                 status: str = "sent", reason: str | None = None) -> None:
+                 status: str = "sent", reason: str | None = None,
+                 src_msgs: str = "", filter_cat: int | None = None) -> None:
         # SQLite INTEGER is signed 64-bit: store the hash as signed.
         ph = None if sig.phash is None else (sig.phash - 2**64 if sig.phash >= 2**63 else sig.phash)
         self.db.execute(
             """INSERT INTO posts (topic_id, ts, source_id, source_title, source_link,
-                                  fwd_chat, fwd_msg, vector, phash, text, status, reason)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                  fwd_chat, fwd_msg, vector, phash, text, status, reason,
+                                  src_msgs, filter_cat)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (topic_id, time.time(), source_id, source_title, source_link, fwd_chat, fwd_msg,
              None if sig.vector is None else sig.vector.tobytes(), ph, raw_text[:1500],
-             status, reason),
+             status, reason, src_msgs, filter_cat),
         )
-        self.db.execute("DELETE FROM posts WHERE ts<?", (time.time() - WINDOW,))
+        self.db.execute("DELETE FROM posts WHERE ts<?", (time.time() - KEEP_POSTS,))
         self.db.commit()
 
     def set_note(self, post_id: int, note_msg: int) -> None:
@@ -198,65 +218,171 @@ class Dedup:
         self.db.commit()
 
     # ---------- filters: never forward posts like these ----------
+    #
+    # Keywords: plain substring match.
+    # Categories ("Тривоги", "Зниклі люди"): learned from your examples. A post is
+    # stopped when its closest "block" example is at least the category's threshold
+    # AND closer than its closest "keep" example, so marking a wrongly stopped post
+    # as important teaches the category where the line is.
 
-    def filters(self) -> list[dict]:
-        return [{"id": i, "kind": k, "label": lb, "created": c, "hits": h}
-                for i, k, lb, c, h in self.db.execute(
-                    "SELECT id, kind, label, created, hits FROM filters ORDER BY created DESC")]
-
-    def has_filters(self) -> bool:
-        return self.db.execute("SELECT 1 FROM filters LIMIT 1").fetchone() is not None
-
-    async def add_semantic(self, text: str) -> int:
-        vec = await self.embed(clean_text(text))
-        if vec is None:
-            raise ValueError("текст закороткий або модель ще не завантажилась")
-        label = re.sub(r"\s+", " ", text).strip()[:120]
-        return self._add("semantic", label, vec.tobytes())
+    def keywords(self) -> list[dict]:
+        return [{"id": i, "label": lb, "hits": h} for i, lb, h in self.db.execute(
+            "SELECT id, label, hits FROM filters WHERE kind='keyword' ORDER BY label")]
 
     def add_keyword(self, word: str) -> int:
         word = word.strip().lower()
         if len(word) < 3:
             raise ValueError("ключове слово має бути від 3 символів")
-        return self._add("keyword", word, None)
-
-    def _add(self, kind: str, label: str, vector: bytes | None) -> int:
-        cur = self.db.execute("INSERT INTO filters (kind, label, vector, created) VALUES (?, ?, ?, ?)",
-                              (kind, label, vector, time.time()))
+        cur = self.db.execute("INSERT INTO filters (kind, label, created) VALUES ('keyword', ?, ?)",
+                              (word, time.time()))
         self.db.commit()
         return cur.lastrowid
 
-    def delete_filter(self, filter_id: int) -> None:
+    def delete_keyword(self, filter_id: int) -> None:
         self.db.execute("DELETE FROM filters WHERE id=?", (filter_id,))
         self.db.commit()
 
-    def check_filters(self, raw_text: str, sig: Signature, threshold: float) -> tuple[str, float] | None:
-        """(reason, score) when the post matches a filter."""
+    def categories(self) -> list[dict]:
+        cats = {i: {"id": i, "name": n, "threshold": t, "hits": h, "examples": []}
+                for i, n, t, h in self.db.execute(
+                    "SELECT id, name, threshold, hits FROM categories ORDER BY name")}
+        for eid, cid, pol, text in self.db.execute(
+                "SELECT id, category_id, polarity, text FROM examples ORDER BY created"):
+            if cid in cats:
+                cats[cid]["examples"].append({"id": eid, "polarity": pol, "text": text[:300]})
+        return list(cats.values())
+
+    def category_id(self, name: str) -> int:
+        name = name.strip()
+        if not name:
+            raise ValueError("назва категорії порожня")
+        row = self.db.execute("SELECT id FROM categories WHERE name=?", (name,)).fetchone()
+        if row:
+            return row[0]
+        cur = self.db.execute("INSERT INTO categories (name, threshold, created) VALUES (?, ?, ?)",
+                              (name, DEFAULT_FILTER_THRESHOLD, time.time()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def update_category(self, cid: int, name: str | None = None, threshold: float | None = None) -> None:
+        if name:
+            self.db.execute("UPDATE categories SET name=? WHERE id=?", (name.strip(), cid))
+        if threshold is not None:
+            self.db.execute("UPDATE categories SET threshold=? WHERE id=?",
+                            (min(0.97, max(0.4, threshold)), cid))
+        self.db.commit()
+
+    def delete_category(self, cid: int) -> None:
+        self.db.execute("DELETE FROM examples WHERE category_id=?", (cid,))
+        self.db.execute("DELETE FROM categories WHERE id=?", (cid,))
+        self.db.commit()
+
+    async def add_example(self, cid: int, polarity: str, text: str) -> int:
+        vec = await self.embed(clean_text(text))
+        if vec is None:
+            raise ValueError("текст закороткий або модель ще не завантажилась")
+        cur = self.db.execute(
+            "INSERT INTO examples (category_id, polarity, text, vector, created) VALUES (?, ?, ?, ?, ?)",
+            (cid, "keep" if polarity == "keep" else "block", text.strip()[:1500], vec.tobytes(),
+             time.time()))
+        self.db.commit()
+        return cur.lastrowid
+
+    def delete_example(self, eid: int) -> None:
+        self.db.execute("DELETE FROM examples WHERE id=?", (eid,))
+        self.db.commit()
+
+    def _category_vectors(self) -> dict[int, tuple[str, float, np.ndarray | None, np.ndarray | None]]:
+        rows = self.db.execute(
+            """SELECT c.id, c.name, c.threshold, e.polarity, e.vector
+               FROM categories c JOIN examples e ON e.category_id = c.id""").fetchall()
+        acc: dict[int, dict] = {}
+        for cid, name, thr, pol, vec in rows:
+            a = acc.setdefault(cid, {"name": name, "thr": thr, "block": [], "keep": []})
+            a[pol].append(np.frombuffer(vec, dtype=np.float32))
+        return {cid: (a["name"], a["thr"],
+                      np.stack(a["block"]) if a["block"] else None,
+                      np.stack(a["keep"]) if a["keep"] else None) for cid, a in acc.items()}
+
+    @staticmethod
+    def _score(vec: np.ndarray, block, keep) -> tuple[float, float]:
+        pos = float((block @ vec).max()) if block is not None else -1.0
+        neg = float((keep @ vec).max()) if keep is not None else -1.0
+        return pos, neg
+
+    def check_filters(self, raw_text: str, sig: Signature) -> tuple[str, float, int | None] | None:
+        """(reason, score, category id) when the post must not be forwarded."""
         low = (raw_text or "").lower()
-        for fid, kind, label, vec in self.db.execute("SELECT id, kind, label, vector FROM filters"):
-            if kind == "keyword":
-                hit, score = label in low, 1.0
-            elif sig.vector is not None and vec is not None:
-                score = float(np.frombuffer(vec, dtype=np.float32) @ sig.vector)
-                hit = score >= threshold
-            else:
-                continue
-            if hit:
+        for fid, label in self.db.execute("SELECT id, label FROM filters WHERE kind='keyword'").fetchall():
+            if label in low:
                 self.db.execute("UPDATE filters SET hits = hits + 1 WHERE id=?", (fid,))
                 self.db.commit()
-                return (f"«{label[:40]}»" if kind == "keyword" else f"схоже на «{label[:40]}…»"), score
-        return None
+                return f"ключове слово «{label}»", 1.0, None
+        if sig.vector is None:
+            return None
+        best = None
+        for cid, (name, thr, block, keep) in self._category_vectors().items():
+            pos, neg = self._score(sig.vector, block, keep)
+            if pos >= thr and pos > neg and (best is None or pos > best[1]):
+                best = (f"категорія «{name}» ({pos:.0%})", pos, cid)
+        if best:
+            self.db.execute("UPDATE categories SET hits = hits + 1 WHERE id=?", (best[2],))
+            self.db.commit()
+        return best
 
-    def recent_posts(self, limit: int = 150) -> list[dict]:
+    def preview(self, cid: int, threshold: float | None = None, limit: int = 300) -> list[dict]:
+        """Recent posts this category would stop (at `threshold`), best match first."""
+        cat = self._category_vectors().get(cid)
+        if not cat:
+            return []
+        name, thr, block, keep = cat
+        thr = cat[1] if threshold is None else threshold
+        out = []
+        for pid, src, text, vec in self.db.execute(
+                "SELECT id, source_title, text, vector FROM posts WHERE vector IS NOT NULL "
+                "ORDER BY ts DESC LIMIT ?", (limit,)):
+            pos, neg = self._score(np.frombuffer(vec, dtype=np.float32), block, keep)
+            if pos >= thr - 0.1:  # show near-misses too, so you can see where the line is
+                out.append({"id": pid, "source": src, "text": (text or "")[:200],
+                            "score": round(pos, 3), "stopped": pos >= thr and pos > neg,
+                            "kept_by_example": pos >= thr and pos <= neg})
+        return sorted(out, key=lambda r: -r["score"])[:40]
+
+    def recent_posts(self, topic_id: int | None = None, limit: int = 150) -> list[dict]:
         rows = self.db.execute(
-            """SELECT p.id, p.ts, t.name, p.source_title, p.source_link, p.fwd_chat, p.fwd_msg,
-                      p.text, p.status, p.reason
+            """SELECT p.id, p.ts, p.topic_id, t.name, p.source_title, p.source_link, p.fwd_chat,
+                      p.fwd_msg, p.text, p.status, p.reason, p.filter_cat
                FROM posts p LEFT JOIN topics t ON t.id = p.topic_id
-               ORDER BY p.ts DESC LIMIT ?""", (limit,)).fetchall()
-        return [{"id": i, "t": ts, "topic": tn, "source": src, "source_link": sl,
-                 "group_chat": fc, "group_msg": fm, "text": tx or "", "status": st, "reason": rs}
-                for i, ts, tn, src, sl, fc, fm, tx, st, rs in rows]
+               WHERE (? IS NULL OR p.topic_id = ?)
+               ORDER BY p.ts DESC LIMIT ?""", (topic_id, topic_id, limit)).fetchall()
+        return [{"id": i, "t": ts, "topic_id": tid, "topic": tn, "source": src, "source_link": sl,
+                 "group_chat": fc, "group_msg": fm, "text": tx or "", "status": st, "reason": rs,
+                 "filter_cat": fcat}
+                for i, ts, tid, tn, src, sl, fc, fm, tx, st, rs, fcat in rows]
 
-    def post_text(self, post_id: int) -> str | None:
-        row = self.db.execute("SELECT text FROM posts WHERE id=?", (post_id,)).fetchone()
-        return row[0] if row else None
+    def post(self, post_id: int) -> dict | None:
+        row = self.db.execute(
+            "SELECT text, topic_id, source_id, src_msgs, filter_cat FROM posts WHERE id=?",
+            (post_id,)).fetchone()
+        if not row:
+            return None
+        return dict(zip(("text", "topic_id", "source_id", "src_msgs", "filter_cat"), row))
+
+    def mark_sent(self, post_id: int, fwd_msg: int) -> None:
+        self.db.execute("UPDATE posts SET status='sent', reason='переслано вручну', fwd_msg=? WHERE id=?",
+                        (fwd_msg, post_id))
+        self.db.commit()
+
+    def migrate_old_filters(self) -> None:
+        """The first version stored semantic filters next to keywords: move them into a category."""
+        old = self.db.execute("SELECT id, label, vector FROM filters WHERE kind='semantic'").fetchall()
+        if not old:
+            return
+        cid = self.category_id("Зниклі люди")
+        self.update_category(cid, threshold=0.55)
+        for fid, label, vec in old:
+            self.db.execute(
+                "INSERT INTO examples (category_id, polarity, text, vector, created) VALUES (?, 'block', ?, ?, ?)",
+                (cid, label, vec, time.time()))
+            self.db.execute("DELETE FROM filters WHERE id=?", (fid,))
+        self.db.commit()
