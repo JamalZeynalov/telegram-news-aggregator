@@ -391,11 +391,18 @@ class Dedup:
 
     def post(self, post_id: int) -> dict | None:
         row = self.db.execute(
-            "SELECT text, topic_id, source_id, src_msgs, filter_cat, ad_targets FROM posts WHERE id=?",
-            (post_id,)).fetchone()
+            """SELECT text, topic_id, source_id, src_msgs, filter_cat, ad_targets, status, fwd_chat, fwd_msg
+               FROM posts WHERE id=?""", (post_id,)).fetchone()
         if not row:
             return None
-        return dict(zip(("text", "topic_id", "source_id", "src_msgs", "filter_cat", "ad_targets"), row))
+        return dict(zip(("text", "topic_id", "source_id", "src_msgs", "filter_cat", "ad_targets",
+                         "status", "fwd_chat", "fwd_msg"), row))
+
+    def mark_removed(self, post_id: int, category_id: int) -> None:
+        """You said "not this" about a forwarded post: its copy left the group."""
+        self.db.execute("""UPDATE posts SET status='filtered', reason='прибрано з групи вручну',
+                           filter_cat=?, fwd_msg=0 WHERE id=?""", (category_id, post_id))
+        self.db.commit()
 
     def mark_sent(self, post_id: int, fwd_msg: int) -> None:
         self.db.execute("UPDATE posts SET status='sent', reason='переслано вручну', fwd_msg=? WHERE id=?",

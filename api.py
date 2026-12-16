@@ -67,6 +67,7 @@ class Deps:
     set_muted: Callable[[object, bool], Awaitable[None]]
     dedup: "dedup.Dedup"
     reforward: Callable[[dict], Awaitable[int]]
+    unforward: Callable[[dict], Awaitable[None]]
 
 
 def load_token(path: str) -> str:
@@ -208,8 +209,18 @@ def make_app(d: Deps, token: str) -> web.Application:
             await d.dedup.add_example(cid, body.get("polarity", "block"), text)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
+        removed = False
+        if body.get("post_id") and body.get("polarity", "block") == "block":
+            post = d.dedup.post(int(body["post_id"]))
+            if post and post["status"] in ("sent", "similar") and post["fwd_msg"]:
+                try:
+                    await d.unforward(post)
+                    d.dedup.mark_removed(int(body["post_id"]), cid)
+                    removed = True
+                except Exception:
+                    log.exception("could not delete the forwarded copy")
         preview = d.dedup.preview(cid)
-        return web.json_response({"category_id": cid,
+        return web.json_response({"category_id": cid, "removed": removed,
                                   "would_stop": sum(p["stopped"] for p in preview), **filters_state()})
 
     async def keep_post(request):

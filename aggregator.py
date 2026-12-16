@@ -266,6 +266,19 @@ async def reforward(post: dict) -> int:
     return await forward(topic, chat, messages)
 
 
+async def unforward(post: dict) -> None:
+    """Delete the bot's copy of a forwarded post (all of an album) from the topic group."""
+    chat, first = post["fwd_chat"], post["fwd_msg"]
+    size = max(1, len([x for x in (post["src_msgs"] or "").split(",") if x]))
+    ids = [first]
+    if size > 1:  # an album: the bot's copies are consecutive and share grouped_id
+        msgs = await bot.get_messages(chat, ids=list(range(first, first + size)))
+        head = msgs[0]
+        if head and head.grouped_id:
+            ids = [m.id for m in msgs if m and m.grouped_id == head.grouped_id]
+    await bot.delete_messages(chat, ids)
+
+
 # ---------- helpers for the admin bot ----------
 
 async def archive_and_mute(channel: Channel) -> None:
@@ -331,7 +344,7 @@ async def run() -> None:
     await api.start(api.Deps(
         client=client, store=store, archive_and_mute=archive_and_mute,
         create_group=create_group, me=utils.get_display_name(me), bot=bot_me.username,
-        set_muted=set_muted, dedup=dedup, reforward=reforward,
+        set_muted=set_muted, dedup=dedup, reforward=reforward, unforward=unforward,
     ), api.load_token(os.path.join(HERE, ".api_token")))
     asyncio.create_task(dedup.load_model())
     log.info("Listening… manage topics via @%s", bot_me.username)

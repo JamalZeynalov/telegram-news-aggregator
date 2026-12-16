@@ -509,7 +509,7 @@ function renderSpecial(q, topic) {
   if (filter !== "filters") {
     const posts = pdata.posts.filter((p) => !q || p.text.toLowerCase().includes(q) || p.source.toLowerCase().includes(q));
     $("viewCount").textContent = `${posts.length} за тиждень`;
-    v.innerHTML = `<p class="note">Побачив непотрібний пост? Натисни «🚫 Таке не пересилати» і поклади його в категорію («Тривоги», «Зниклі люди»…). Схожі за змістом пости більше не потраплять у групи. Якщо категорія зупинила щось потрібне, натисни «✅ Це важливе»: пост перешлеться, а категорія запам’ятає виняток.</p>` +
+    v.innerHTML = `<p class="note">Побачив непотрібний пост? Натисни «🚫 Таке не пересилати» і поклади його в категорію («Тривоги», «Зниклі люди»…). Пост зникне з групи (тут він лишиться з позначкою), а схожі за змістом більше туди не потраплять. Якщо категорія зупинила щось потрібне, натисни «✅ Це важливе»: пост перешлеться, а категорія запам’ятає виняток.</p>` +
       (posts.length ? posts.map((p) => postCard(p, !topic)).join("") : `<div class="empty">Нових постів ще не було.</div>`);
     return;
   }
@@ -535,7 +535,7 @@ async function call(path, body, okMsg) {
   } catch (err) { toast("Не вдалося: " + err.message); return null; }
 }
 const linkOrText = (v) => /t\.me\//.test(v) ? { link: v } : { text: v };
-const stopMsg = (r) => `Додано. Зараз категорія зупинила б ${r.would_stop} з постів за тиждень`;
+const stopMsg = (r) => (r.removed ? "Прибрано з групи. " : "Додано. ") + `Зараз категорія зупинила б ${r.would_stop} з постів за тиждень`;
 
 async function onSpecialClick(e) {
   const t = (sel) => e.target.closest(sel);
