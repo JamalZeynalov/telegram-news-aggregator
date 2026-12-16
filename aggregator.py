@@ -55,8 +55,9 @@ HELP = """Команди (пиши тут, в цьому чаті):
 /new Назва — створити нову групу-тему
 /topics — список тем
 /add Назва @канал1 @канал2 — додати канали в тему
+/add Назва | Назва каналу, Інший канал — за назвою каналу
 /add Назва — у відповідь на пересланий пост з каналу
-/remove @канал — прибрати канал з агрегатора
+/remove @канал або /remove Назва каналу — прибрати з агрегатора
 /channels [Назва] — які канали куди йдуть
 /unsorted — канали, не привʼязані до жодної теми
 /delete Назва — видалити тему (сама група в Telegram лишиться)
@@ -121,8 +122,13 @@ CHANNEL_REF = re.compile(r"^(@\w+|(https?://)?t\.me/\S+)$")
 
 
 def split_args(text: str) -> tuple[str, list[str]]:
-    """'/add Крипто @a t.me/b' -> ('Крипто', ['@a', 't.me/b'])."""
-    words = text.split()[1:]
+    """'/add Крипто @a t.me/b' -> ('Крипто', ['@a', 't.me/b']).
+    '/add Меми | LUM, Мем Палата №7' -> ('Меми', ['LUM', 'Мем Палата №7'])."""
+    body = text.split(maxsplit=1)[1] if len(text.split(maxsplit=1)) > 1 else ""
+    if "|" in body:
+        left, right = body.split("|", 1)
+        return left.strip(), [r.strip() for r in right.split(",") if r.strip()]
+    words = body.split()
     refs = [w for w in words if CHANNEL_REF.match(w)]
     name = " ".join(w for w in words if not CHANNEL_REF.match(w))
     return name, refs
@@ -135,8 +141,29 @@ async def channel_from_reply(event) -> Channel | None:
     return await client.get_entity(reply.fwd_from.from_id)
 
 
+def normalize(title: str) -> str:
+    return "".join(ch for ch in title.casefold() if ch.isalnum())
+
+
+async def find_by_title(query: str) -> Channel:
+    """Find a subscribed channel by (part of) its title."""
+    q = normalize(query)
+    matches = [
+        d.entity async for d in client.iter_dialogs()
+        if d.is_channel and not d.is_group and q in normalize(d.name)
+    ]
+    exact = [c for c in matches if normalize(c.title) == q]
+    if exact:
+        return exact[0]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise ValueError("не знайшов серед твоїх каналів")
+    raise ValueError("кілька збігів: " + ", ".join(c.title for c in matches[:5]))
+
+
 async def resolve_channel(ref: str) -> Channel:
-    entity = await client.get_entity(ref)
+    entity = await client.get_entity(ref) if CHANNEL_REF.match(ref) else await find_by_title(ref)
     if not isinstance(entity, Channel) or not entity.broadcast:
         raise ValueError("це не канал")
     if entity.left:
@@ -202,9 +229,9 @@ async def cmd_remove(event, name, refs):
     replied = await channel_from_reply(event)
     if replied:
         targets.append(replied)
-    for ref in refs:
+    for ref in refs or ([name] if name else []):
         try:
-            targets.append(await client.get_entity(ref))
+            targets.append(await resolve_channel(ref))
         except Exception as e:  # noqa: BLE001
             return f"⚠️ {ref}: {e}"
     if not targets:
