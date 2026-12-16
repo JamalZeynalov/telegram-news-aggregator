@@ -27,6 +27,7 @@ h1{font:800 20px/1 "Red Hat Display",sans-serif;margin:0;app-region:drag}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--mute)}
 .on .dot{background:var(--teal);box-shadow:0 0 0 4px #4fc1c62e}
 .off .dot{background:var(--red)}
+body.web header{padding-left:18px}
 .grow{flex:1;app-region:drag;align-self:stretch}
 main{display:grid;grid-template-columns:240px minmax(0,1fr) 280px;height:calc(100% - 56px)}
 aside,section{overflow:auto}
@@ -83,8 +84,10 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .badge.filtered{background:#9aa6d633;color:var(--ink)}
 .post{background:var(--panel);border-radius:14px;padding:12px 14px;margin-bottom:10px}
 .post.filtered,.post.dup{opacity:.6}
-.post .ph{display:flex;gap:8px;align-items:baseline;font-size:13px;color:var(--mute);flex-wrap:wrap}
-.post .ph b{color:var(--ink);font-weight:600}
+.post .ph,.dgroup .ph{display:flex;gap:8px;align-items:baseline;font-size:13px;color:var(--mute);flex-wrap:wrap}
+.post .ph b,.dgroup .ph b{color:var(--ink);font-weight:600}
+.dgroup a{color:#9fb0ff;font-size:13px;text-decoration:none;padding:0 8px}
+.dgroup .ptext{margin:6px 0 0;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .post .ptext{margin:6px 0 8px;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .post .why{font-size:12px;color:var(--mute);margin-bottom:6px}
 .post .pacts{display:flex;gap:6px;align-items:center}
@@ -233,8 +236,23 @@ function drawIcon() {
 async function sh(cmd, input) {
   return desktop.childProcess.exec(cmd, { timeout: 30000, input });
 }
+// Native app: the page is served by the aggregator itself and the app injects
+// window.NEWSAGG = {token}, so plain fetch works. Claude desktop app: curl via exec.
+if (!window.NEWSAGG && sessionStorage.getItem("newsaggToken")) window.NEWSAGG = { token: sessionStorage.getItem("newsaggToken") };  // plain browser
+const WEB = Boolean(window.NEWSAGG?.token);
 async function api(path, body) {
   if (!/^[\w\/?=&.-]*$/.test(path)) throw new Error("bad path");
+  if (WEB) {
+    let r;
+    try {
+      r = await fetch(path, body
+        ? { method: "POST", headers: { "X-Token": token, "Content-Type": "application/json" }, body: JSON.stringify(body) }
+        : { headers: { "X-Token": token } });
+    } catch { throw new Error("offline"); }
+    const j = await r.json().catch(() => { throw new Error("offline"); });
+    if (j.error) throw new Error(j.error);
+    return j;
+  }
   // Quoted: zsh treats an unquoted "?" as a glob and fails before curl runs.
   const base = `curl -s -m 25 -H 'X-Token: ${token}' 'http://127.0.0.1:8765${path}'`;
   const r = body
@@ -253,6 +271,14 @@ async function readToken() {
 }
 
 async function ensureRunning() {
+  if (WEB) {
+    for (let i = 0; i < 20; i++) {
+      try { await api("/health"); return true; } catch {}
+      loading("Чекаю на агрегатор…", "Він перезапускається або сервер недоступний.");
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    return false;
+  }
   try { await readToken(); await api("/state"); return true; } catch {}
   loading("Запускаю агрегатор…", "Зазвичай це 10–20 секунд.");
   await sh(`launchctl print gui/$(id -u)/${AGENT} >/dev/null 2>&1 || launchctl load ~/Library/LaunchAgents/${AGENT}.plist; launchctl kickstart gui/$(id -u)/${AGENT}`);
@@ -615,7 +641,8 @@ function bind() {
   $("refresh").addEventListener("click", () => load(true).then(() => toast("Список оновлено")));
   $("restart").addEventListener("click", async () => {
     setStatus(false, "Перезапуск…");
-    await sh(`launchctl kickstart -k gui/$(id -u)/${AGENT}`).catch(() => {});
+    if (WEB) { await api("/restart", {}).catch(() => {}); await new Promise((r) => setTimeout(r, 3000)); }
+    else await sh(`launchctl kickstart -k gui/$(id -u)/${AGENT}`).catch(() => {});
     if (await ensureRunning()) { await load(true); toast("Агрегатор перезапущено"); }
   });
 }
@@ -623,7 +650,8 @@ function bind() {
 async function start() {
   loading("Підключаюсь до агрегатора…");
   if (!(await ensureRunning())) {
-    const log = await sh(`tail -5 ${DIR}/aggregator.log`).catch(() => ({ stdout: "" }));
+    const log = WEB ? { stdout: "Сервер недоступний. Перевір, що Tailscale увімкнено." }
+      : await sh(`tail -5 ${DIR}/aggregator.log`).catch(() => ({ stdout: "" }));
     setStatus(false, "Не запустився");
     gate("Агрегатор не запустився. Останні рядки журналу:\n" + log.stdout, "Спробувати ще", start);
     return;
@@ -635,6 +663,12 @@ async function start() {
 }
 
 async function boot() {
+  if (WEB) {
+    token = window.NEWSAGG.token;
+    document.body.classList.add("web");
+    bind();
+    return start();
+  }
   desktop = await claude.use("desktop");
   if (!desktop?.fs) {
     const state = await desktop?.install.state();

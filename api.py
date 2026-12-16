@@ -6,6 +6,8 @@ POST /topics           {"name": str}          creates a Telegram group + topic
 POST /topics/delete    {"id": int}            the Telegram group stays
 POST /hide             {"source_id": int, "hidden": bool}   hide from the app only
 POST /leave            {"source_id": int}     leave the channel/group in Telegram
+GET  /                the admin page (no token needed; it asks the API with one)
+GET  /health  /logs?lines=50   POST /restart
 POST /mute             {"source_id": int, "muted": bool}    archive, silence, auto-read
 GET  /posts?topic=id   recent posts (sent, flagged, filtered), categories, keywords
 POST /posts/keep       {"post_id"}   filtered by mistake: teach the category, forward it
@@ -18,11 +20,14 @@ POST /keywords         {"text"}      POST /keywords/delete {"id"}
 POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99}
 """
 
+import asyncio
 import collections
 import re
 import logging
 import os
+import resource
 import secrets
+import sys
 import time
 from dataclasses import dataclass
 from typing import Awaitable, Callable
@@ -37,6 +42,8 @@ from storage import Storage
 
 log = logging.getLogger("api")
 PORT = 8765
+HERE = os.path.dirname(os.path.abspath(__file__))
+RSS_UNIT = 1024 * 1024 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
 SOURCES_TTL = 60  # seconds the dialog list is cached
 
 # Filled by the forwarder: dicts with t, source, topic, status, score, like.
@@ -97,6 +104,8 @@ def make_app(d: Deps, token: str) -> web.Application:
 
     @web.middleware
     async def auth(request, handler):
+        if request.path == "/" and request.method == "GET":
+            return await handler(request)  # the admin page itself holds no secrets
         if request.headers.get("X-Token") != token:
             return web.json_response({"error": "unauthorized"}, status=401)
         try:
@@ -279,7 +288,42 @@ def make_app(d: Deps, token: str) -> web.Application:
         return web.json_response({"ok": True})
 
     app = web.Application(middlewares=[auth])
+    async def page(request):
+        return web.FileResponse(os.path.join(HERE, "app", "index.html"),
+                                headers={"Cache-Control": "no-store"})
+
+    async def health(request):
+        return web.json_response({
+            "ok": d.client.is_connected(), "started_at": started, "uptime": time.time() - started,
+            "rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / RSS_UNIT, 1),
+            "last_post": activity[-1]["t"] if activity else None,
+            "dedup_mode": dedup_state()["mode"], **today_stats(),
+        })
+
+    def today_stats() -> dict:
+        midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        counts = dict(d.dedup.db.execute(
+            "SELECT status, COUNT(*) FROM posts WHERE ts>=? GROUP BY status", (midnight,)).fetchall())
+        return {"today": {"sent": counts.get("sent", 0) + counts.get("similar", 0),
+                          "dup": counts.get("dup", 0) + counts.get("similar", 0),
+                          "filtered": counts.get("filtered", 0)}}
+
+    async def logs(request):
+        n = min(500, int(request.query.get("lines", 50)))
+        path = os.path.join(HERE, "aggregator.log")
+        lines = open(path, errors="replace").readlines()[-n:] if os.path.exists(path) else []
+        return web.json_response({"lines": [ln.rstrip("\n") for ln in lines]})
+
+    async def restart(request):
+        """Exit after answering; launchd / systemd (KeepAlive / Restart=always) starts us again."""
+        asyncio.get_running_loop().call_later(0.5, os._exit, 3)
+        return web.json_response({"ok": True})
+
     app.add_routes([
+        web.get("/", page),
+        web.get("/health", health),
+        web.get("/logs", logs),
+        web.post("/restart", restart),
         web.get("/state", state),
         web.post("/route", route),
         web.post("/topics", new_topic),
@@ -304,6 +348,8 @@ def make_app(d: Deps, token: str) -> web.Application:
 async def start(d: Deps, token: str) -> web.AppRunner:
     runner = web.AppRunner(make_app(d, token), access_log=None)
     await runner.setup()
-    await web.TCPSite(runner, "127.0.0.1", PORT).start()
-    log.info("API on http://127.0.0.1:%s", PORT)
+    # API_HOST: 127.0.0.1 on the Mac; the Tailscale address (100.x) on the server.
+    host = os.environ.get("API_HOST", "127.0.0.1")
+    await web.TCPSite(runner, host, PORT).start()
+    log.info("API on http://%s:%s", host, PORT)
     return runner

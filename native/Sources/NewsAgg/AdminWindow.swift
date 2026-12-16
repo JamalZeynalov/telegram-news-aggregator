@@ -1,0 +1,82 @@
+import AppKit
+import WebKit
+
+/// The admin page, served by the aggregator, in a native window. The token is
+/// injected as window.NEWSAGG before the page's script runs.
+final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate {
+    private var webView: WKWebView!
+
+    convenience init() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false)
+        window.title = "Агрегатор новин"
+        window.minSize = NSSize(width: 760, height: 480)
+        window.isReleasedWhenClosed = false
+        window.setFrameAutosaveName("AdminWindow")
+        if window.frame.origin == .zero { window.center() }
+        self.init(window: window)
+        build()
+    }
+
+    private func build() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.setValue(false, forKey: "drawsBackground")  // no white flash before the dark page paints
+        window?.backgroundColor = NSColor(red: 0.043, green: 0.078, blue: 0.2, alpha: 1)
+        window?.contentView = webView
+        reload()
+    }
+
+    func reload() {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        let token = Settings.token.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "")
+        controller.addUserScript(WKUserScript(
+            source: "window.NEWSAGG = {token: \"\(token)\"};",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView.load(URLRequest(url: Settings.serverURL, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
+
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    // Links to Telegram and elsewhere open in their own apps, never inside this window.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, action.navigationType == .linkActivated,
+           url.host != Settings.serverURL.host {
+            NSWorkspace.shared.open(url)
+            return decisionHandler(.cancel)
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url { NSWorkspace.shared.open(url) }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { showOffline(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        showOffline(error)
+    }
+
+    private func showOffline(_ error: Error) {
+        let html = """
+        <body style="background:#0b1433;color:#eef1ff;font:15px -apple-system;display:grid;place-items:center;height:90vh;text-align:center">
+        <div><h2>Агрегатор недоступний</h2><p style="color:#9aa6d6">\(Settings.serverURL.absoluteString)<br>
+        Перевір, що сервер працює і Tailscale увімкнено.</p>
+        <p style="color:#9aa6d6;font-size:12px">\(error.localizedDescription)</p></div></body>
+        """
+        webView.loadHTMLString(html, baseURL: nil)
+    }
+}
