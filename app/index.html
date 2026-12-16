@@ -189,6 +189,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
       </div>
       <p id="ddHint"></p>
       <label class="thr">Схожість<input type="range" id="ddThr" min="0.6" max="0.95" step="0.01"><b id="ddThrV"></b></label>
+      <label class="thr" title="Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий">Схожість у межах 10 хвилин<input type="range" id="ddRec" min="0.5" max="0.95" step="0.01"><b id="ddRecV"></b></label>
     </div>
     <h3>Останні пересилання</h3><div id="feed"></div>
   </div>
@@ -597,6 +598,8 @@ function renderDedup() {
   $("ddHint").textContent = DD_HINT[mode];
   if (document.activeElement !== $("ddThr")) $("ddThr").value = threshold;
   $("ddThrV").textContent = Math.round($("ddThr").value * 100) + "%";
+  if (document.activeElement !== $("ddRec")) $("ddRec").value = data.dedup.recent_threshold;
+  $("ddRecV").textContent = Math.round($("ddRec").value * 100) + "%";
 }
 async function setDedup(body) {
   try { data.dedup = await api("/dedup", body); renderDedup(); }
@@ -653,6 +656,8 @@ function bind() {
   });
   $("ddThr").addEventListener("input", () => { $("ddThrV").textContent = Math.round($("ddThr").value * 100) + "%"; });
   $("ddThr").addEventListener("change", () => setDedup({ threshold: Number($("ddThr").value) }).then(() => toast("Поріг схожості: " + $("ddThrV").textContent)));
+  $("ddRec").addEventListener("input", () => { $("ddRecV").textContent = Math.round($("ddRec").value * 100) + "%"; });
+  $("ddRec").addEventListener("change", () => setDedup({ recent_threshold: Number($("ddRec").value) }).then(() => toast("Схожість у межах 10 хвилин: " + $("ddRecV").textContent)));
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); $("q").focus(); $("q").select(); }
   });

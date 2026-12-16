@@ -111,10 +111,11 @@ async def ad_verdict(chat, messages) -> "ads.Verdict | None":
     return verdict if verdict.is_ad else None
 
 
-def dedup_settings() -> tuple[str, float]:
+def dedup_settings() -> tuple[str, float, float]:
     mode = store.get_setting("dedup_mode") or dd.DEFAULT_MODE
     threshold = float(store.get_setting("dedup_threshold") or dd.DEFAULT_THRESHOLD)
-    return mode, threshold
+    recent = float(store.get_setting("dedup_recent_threshold") or dd.DEFAULT_RECENT_THRESHOLD)
+    return mode, threshold, recent
 
 
 async def forward(topic: Topic, chat, messages) -> int:
@@ -154,7 +155,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
     title = utils.get_display_name(chat)
     source_link = post_link(chat, messages[0].id)
     raw_text = "\n".join(m.message for m in messages if m.message)
-    mode, threshold = dedup_settings()
+    mode, threshold, recent_threshold = dedup_settings()
     sig = dd.Signature(text="")
     match = blocked = ad = None
     try:
@@ -166,7 +167,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
         sig = await dedup.signature(client, messages)
         blocked = blocked or dedup.check_filters(raw_text, sig)
         if not blocked and mode != "off":
-            match = dedup.find(topic.id, chat.id, sig, threshold)
+            match = dedup.find(topic.id, chat.id, sig, threshold, recent_threshold)
     except Exception:
         log.exception("dedup check failed")
     pct = f"{match.score:.0%}" if match else ""

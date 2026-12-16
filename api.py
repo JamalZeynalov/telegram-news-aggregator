@@ -136,6 +136,9 @@ def make_app(d: Deps, token: str) -> web.Application:
         return {
             "mode": d.store.get_setting("dedup_mode") or dedup.DEFAULT_MODE,
             "threshold": float(d.store.get_setting("dedup_threshold") or dedup.DEFAULT_THRESHOLD),
+            "recent_threshold": float(d.store.get_setting("dedup_recent_threshold")
+                                      or dedup.DEFAULT_RECENT_THRESHOLD),
+            "recent_minutes": dedup.RECENT_WINDOW // 60,
         }
 
     async def set_dedup(request):
@@ -146,6 +149,9 @@ def make_app(d: Deps, token: str) -> web.Application:
             d.store.set_setting("dedup_mode", body["mode"])
         if "threshold" in body:
             d.store.set_setting("dedup_threshold", str(min(0.99, max(0.5, float(body["threshold"])))))
+        if "recent_threshold" in body:
+            d.store.set_setting("dedup_recent_threshold",
+                                str(min(0.99, max(0.5, float(body["recent_threshold"])))))
         return web.json_response(dedup_state())
 
     def ads_state() -> dict:

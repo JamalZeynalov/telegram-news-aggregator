@@ -36,9 +36,9 @@ MODES = ("off", "shadow", "on")
 DEFAULT_MODE = "shadow"
 DEFAULT_THRESHOLD = 0.80
 # Channels repost the same event within minutes, each in its own words; such pairs
-# score a bit lower (0.70-0.79), so posts this close in time get a lower bar.
+# score a bit lower (0.70-0.79), so posts this close in time get their own, lower bar.
 RECENT_WINDOW = 10 * 60
-RECENT_DROP = 0.10
+DEFAULT_RECENT_THRESHOLD = 0.70
 DEFAULT_FILTER_THRESHOLD = 0.78  # per category; the app shows what it would stop
 
 _URL = re.compile(r"https?://\S+|t\.me/\S+|www\.\S+")
@@ -188,7 +188,8 @@ class Dedup:
 
     # ---------- lookup / remember ----------
 
-    def find(self, topic_id: int, source_id: int, sig: Signature, threshold: float) -> Match | None:
+    def find(self, topic_id: int, source_id: int, sig: Signature, threshold: float,
+             recent_threshold: float = DEFAULT_RECENT_THRESHOLD) -> Match | None:
         if (sig.vector is None or len(sig.text) < MIN_TEXT) and sig.phash is None:
             return None
         rows = self.db.execute(
@@ -208,7 +209,7 @@ class Dedup:
                         best = Match(pid, "image", score, title, fchat, fmsg, note)
             if sig.vector is not None and vec is not None and len(sig.text) >= MIN_TEXT:
                 score = float(np.frombuffer(vec, dtype=np.float32) @ sig.vector)
-                bar = threshold - RECENT_DROP if now - ts <= RECENT_WINDOW else threshold
+                bar = min(threshold, recent_threshold) if now - ts <= RECENT_WINDOW else threshold
                 if score >= bar and (not best or score > best.score):
                     best = Match(pid, "text", score, title, fchat, fmsg, note)
         return best
