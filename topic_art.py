@@ -15,7 +15,7 @@ TOPICS = {  # name: (emoji, top colour, bottom colour)
     "IT Новини": ("🤖", "#4776e6", "#8e54e9"),
     "Fun News": ("🎉", "#ff512f", "#dd2476"),
     "Хтось Прикольний": ("🦄", "#da22ff", "#ff6fd8"),
-    "Радар": ("📡", "#0f2027", "#2c5364"),
+    "Радар": ("🚨", "#0d1b2a", "#3d1220"),  # air-raid alerts
 }
 S = 640
 
