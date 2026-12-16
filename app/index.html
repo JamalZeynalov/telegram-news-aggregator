@@ -27,8 +27,8 @@ h1{font:800 20px/1 "Red Hat Display",sans-serif;margin:0;app-region:drag}
 .off .dot{background:var(--red)}
 body.web header{padding-left:18px}
 .grow{flex:1;app-region:drag;align-self:stretch}
-main{display:grid;grid-template-columns:240px minmax(0,1fr) 360px;height:calc(100% - 56px)}
-aside,section{overflow:auto}
+main{display:grid;grid-template-columns:240px minmax(0,1fr) 360px;grid-template-rows:minmax(0,1fr);height:calc(100% - 56px)}
+aside,section,.feed{overflow:auto;min-height:0}
 aside{border-right:1px solid var(--line);padding:14px 10px}
 .feed{border-left:1px solid var(--line);padding:16px}
 .nav{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;padding:8px 10px;min-height:40px}
