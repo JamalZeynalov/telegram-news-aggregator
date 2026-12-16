@@ -24,7 +24,7 @@ native/build.sh --install
 ssh newsagg 'tail -50 newsagg/aggregator.log'
 ```
 
-Перезапустити агрегатор: меню газети → «Перезапустити агрегатор», або `ssh newsagg sudo systemctl restart newsagg`.
+Перезапустити агрегатор: меню газети → «Перезапустити агрегатор» (⌘R), або `ssh newsagg sudo systemctl restart newsagg`.
 
 ## Що він уміє
 

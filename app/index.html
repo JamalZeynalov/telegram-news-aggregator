@@ -167,7 +167,6 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
   <div class="status" id="status"><span class="dot"></span><span id="statusText">Підключення…</span></div>
   <div class="grow"></div>
   <button id="refresh" title="Оновити список каналів">Оновити</button>
-  <button id="restart" title="Перезапустити агрегатор">Перезапустити</button>
 </header>
 <div class="gate" id="gate"><div><div class="spin" id="spin"></div><p class="step" id="gateStep">Відкриваю…</p><p id="gateText"></p><button class="primary" id="gateBtn" hidden></button></div></div>
 <main id="ui" hidden>
@@ -739,12 +738,6 @@ function bind() {
     filter = "all"; toast("Тему видалено, група в Telegram лишилась"); await load();
   });
   $("refresh").addEventListener("click", () => load(true).then(() => toast("Список оновлено")));
-  $("restart").addEventListener("click", async () => {
-    setStatus(false, "Перезапуск…");
-    if (WEB) { await api("/restart", {}).catch(() => {}); await new Promise((r) => setTimeout(r, 3000)); }
-    else await sh(`launchctl kickstart -k gui/$(id -u)/${AGENT}`).catch(() => {});
-    if (await ensureRunning()) { await load(true); toast("Агрегатор перезапущено"); }
-  });
 }
 
 async function start() {
