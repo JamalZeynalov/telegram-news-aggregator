@@ -447,9 +447,9 @@ function renderDups(v, q) {
   $("viewCount").textContent = `${all.length} за тиждень`;
   const mode = data.dedup?.mode;
   const head = `<div class="dsum"><div><b>${groups.size}</b>новин повторювались</div><div><b>${all.length}</b>повторів знайдено</div><div><b>${hidden}</b>сховано</div></div>
-    <p class="note">${mode === "on" ? "Режим «Увімк»: повтори не пересилаються, під оригіналом у групі з’являється список «🔁 Також писали»."
-      : mode === "shadow" ? "Тестовий режим: повтори ще пересилаються з позначкою «🔁 схоже на…». Коли переконаєшся, що тут лише справжні дублікати, увімкни «Увімк» на панелі справа."
-      : "Пошук дублікатів вимкнено на панелі справа."} Жовте — переслано з позначкою, червоне — сховано.</p>`;
+    <p class="note">${mode === "on" ? "Режим «Увімк»: повтори не пересилаються, їх видно тільки тут."
+      : mode === "shadow" ? "Тестовий режим: повтори ще пересилаються в групу, а тут позначені жовтим. Коли переконаєшся, що тут лише справжні дублікати, увімкни «Увімк» на панелі справа."
+      : "Пошук дублікатів вимкнено на панелі справа."} Жовте — переслано, червоне — сховано.</p>`;
   if (!groups.size) { v.innerHTML = head + `<div class="empty">Дублікатів за тиждень не знайдено.</div>`; return; }
   const latest = (arr) => Math.max(...arr.map((p) => p.t));
   v.innerHTML = head + [...groups.entries()].sort((a, b) => latest(b[1]) - latest(a[1])).map(([oid, dups]) => {
@@ -464,7 +464,7 @@ function renderDups(v, q) {
         const sc = p.score ?? 0;
         return `<div class="drow ${p.status}">
           <div><div class="sc">${pct(sc)}</div><div class="meter"><span style="width:${Math.round(Math.max(0, sc) * 100)}%"></span></div></div>
-          <div><div class="ph"><b>${esc(p.source)}</b><span>${ago(p.t)}</span><span class="badge ${p.status}">${p.status === "dup" ? "сховано" : "переслано з позначкою"}</span></div>
+          <div><div class="ph"><b>${esc(p.source)}</b><span>${ago(p.t)}</span><span class="badge ${p.status}">${p.status === "dup" ? "сховано" : "переслано"}</span></div>
             <div class="ptext">${esc(p.text) || "<i>без тексту</i>"}</div></div>
           <div class="pacts">${p.status === "dup" ? `<button class="act" data-keep="${p.id}">Переслати</button>` : ""}${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Відкрити</a>` : ""}</div>
         </div>`; }).join("")}
@@ -544,8 +544,8 @@ async function onSpecialClick(e) {
 
 const DD_HINT = {
   off: "Пересилаю все, дублікати не шукаю.",
-  shadow: "Пересилаю все, але під схожими постами пишу «🔁 схоже на…». Так ти перевіриш, чи модель не помиляється.",
-  on: "Дублікати не пересилаю. Під першим постом з’являється список «🔁 Також писали».",
+  shadow: "Пересилаю все, а схожі пости позначаю тут, у вкладці «Дублікати». Так ти перевіриш, чи модель не помиляється.",
+  on: "Дублікати не пересилаю, вони видні лише в адмінці.",
 };
 function renderDedup() {
   if (!data.dedup) return;

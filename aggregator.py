@@ -72,10 +72,6 @@ async def copy_as_text(target: int, chat, messages):
     return await bot.send_message(target, body[:4096], link_preview=False)
 
 
-def group_link(chat_id: int, msg_id: int) -> str:
-    return f"https://t.me/c/{utils.resolve_id(chat_id)[0]}/{msg_id}"
-
-
 def dedup_settings() -> tuple[str, float]:
     mode = store.get_setting("dedup_mode") or dd.DEFAULT_MODE
     threshold = float(store.get_setting("dedup_threshold") or dd.DEFAULT_THRESHOLD)
@@ -112,19 +108,6 @@ async def forward(topic: Topic, chat, messages) -> int:
         return (sent[0] if isinstance(sent, list) else sent).id
 
 
-async def add_to_note(topic: Topic, match: dd.Match, line: str) -> None:
-    """'on' mode: one reply under the first post that lists every repeat."""
-    if match.note_msg:
-        note = await bot.get_messages(topic.chat_id, ids=match.note_msg)
-        if note:
-            await bot.edit_message(topic.chat_id, match.note_msg, f"{note.message}\n{line}"[:4096],
-                                      link_preview=False)
-            return
-    note = await bot.send_message(topic.chat_id, f"🔁 Також писали:\n{line}",
-                                     reply_to=match.fwd_msg, link_preview=False)
-    dedup.set_note(match.post_id, note.id)
-
-
 async def deliver(topic: Topic, chat, messages) -> None:
     title = utils.get_display_name(chat)
     source_link = post_link(chat, messages[0].id)
@@ -144,23 +127,13 @@ async def deliver(topic: Topic, chat, messages) -> None:
 
     if blocked:
         status, reason = "filtered", blocked[0]
-    elif match and mode == "on":
-        try:
-            await add_to_note(topic, match, f"• {title} · {pct} · {source_link}")
-        except Exception:
-            log.exception("dedup note failed")
+    elif match and mode == "on":  # hidden; shown only in the admin's Duplicates tab
         status, reason = "dup", f"як у «{match.source_title}» ({pct})"
     else:
         fwd_id = await forward(topic, chat, messages)
         status = "similar" if match else "sent"
-        if match:  # shadow mode: forward anyway and flag it
-            kind = "картинка" if match.kind == "image" else "текст"
+        if match:  # shadow mode: forward anyway, flag it only in the admin
             reason = f"схоже на «{match.source_title}» ({pct})"
-            await bot.send_message(
-                topic.chat_id,
-                f"🔁 Схоже на пост від «{match.source_title}» ({kind}, {pct})\n"
-                f"{group_link(match.fwd_chat, match.fwd_msg)}",
-                reply_to=fwd_id, link_preview=False)
     try:
         dedup.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig,
                        raw_text=raw_text, status=status, reason=reason,
