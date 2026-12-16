@@ -58,15 +58,25 @@ def register(bot: TelegramClient, d: Deps) -> None:
     def is_owner(event) -> bool:
         return event.sender_id == d.owner_id
 
-    async def channels(routed: bool) -> list[Channel]:
-        """Your broadcast channels, routed or unrouted, sorted by title."""
-        ids = d.store.routed_ids()
+    def own_chat_ids() -> set[int]:
+        """Topic groups and the old control chat: never offered as sources."""
+        ids = {t.chat_id for t, _ in d.store.topics()}
+        control = d.store.get_setting("control_chat")
+        return ids | ({int(control)} if control else set())
+
+    async def channels(routed: bool) -> list:
+        """Your channels and groups, routed or unrouted, sorted by title."""
+        ids, own = d.store.routed_ids(), own_chat_ids()
         result = [
             dlg.entity async for dlg in d.client.iter_dialogs()
-            if dlg.is_channel and not dlg.is_group
-            and (utils.get_peer_id(dlg.entity) in ids) == routed
+            if (dlg.is_channel or dlg.is_group) and dlg.id not in own
+            and (dlg.id in ids) == routed
         ]
         return sorted(result, key=lambda c: c.title.casefold())
+
+    def label(chat) -> str:
+        is_group = not (isinstance(chat, Channel) and chat.broadcast)
+        return short(("💬 " if is_group else "") + chat.title)
 
     def main_menu():
         return [
@@ -80,8 +90,8 @@ def register(bot: TelegramClient, d: Deps) -> None:
         return rows + [[Button.inline("⬅️ Назад", back)]]
 
     async def add_channel(topic: Topic, channel_id: int) -> str:
-        channel = await d.client.get_entity(PeerChannel(utils.resolve_id(channel_id)[0]))
-        if channel.left:
+        channel = await d.client.get_entity(channel_id)
+        if isinstance(channel, Channel) and channel.left:
             await d.client(JoinChannelRequest(channel))
         d.store.set_route(channel_id, channel.title, topic)
         await d.archive_and_mute(channel)
@@ -93,7 +103,7 @@ def register(bot: TelegramClient, d: Deps) -> None:
         topic = d.store.topic_by_id(topic_id)
         free = await channels(routed=False)
         chunk = free[page * PAGE:(page + 1) * PAGE]
-        rows = [[Button.inline(short(c.title), f"ac:{topic_id}:{utils.get_peer_id(c)}")]
+        rows = [[Button.inline(label(c), f"ac:{topic_id}:{utils.get_peer_id(c)}")]
                 for c in chunk]
         nav = nav_row(f"at:{topic_id}", page, len(free))
         if nav:
@@ -101,9 +111,9 @@ def register(bot: TelegramClient, d: Deps) -> None:
         rows.append([Button.inline("⬅️ Теми", "add"), Button.inline("🏠 Меню", "menu")])
         head = f"{note}\n\n" if note else ""
         if not free:
-            text = head + "Усі твої канали вже розподілені."
+            text = head + "Усі твої канали й чати вже розподілені."
         else:
-            text = head + f"Тема «{topic.name}». Обери канал ({len(free)} нерозподілених):"
+            text = head + f"Тема «{topic.name}». Обери канал або чат 💬 ({len(free)} нерозподілених):"
         await event.edit(text, buttons=rows)
 
     async def show_remove(event, page: int, note: str = ""):
@@ -116,7 +126,7 @@ def register(bot: TelegramClient, d: Deps) -> None:
             rows.append(nav)
         rows.append([Button.inline("🏠 Меню", "menu")])
         head = f"{note}\n\n" if note else ""
-        text = head + ("Обери канал, який прибрати:" if routed else "В агрегаторі ще немає каналів.")
+        text = head + ("Що прибрати з агрегатора?" if routed else "В агрегаторі ще немає каналів.")
         await event.edit(text, buttons=rows)
 
     async def show_topic(event, topic_id: int):

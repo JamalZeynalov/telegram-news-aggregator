@@ -78,11 +78,13 @@ async def deliver(topic: Topic, chat, messages) -> None:
     log.info("%s → %s #%s", utils.get_display_name(chat), topic.name, messages[0].id)
 
 
-def is_channel_post(event) -> bool:
-    return event.is_channel and not event.is_group
+def is_source_post(event) -> bool:
+    """New post in a channel or group (your own messages are skipped)."""
+    out = event.messages[0].out if hasattr(event, "messages") else event.out
+    return (event.is_channel or event.is_group) and not out
 
 
-@client.on(events.NewMessage(func=is_channel_post))
+@client.on(events.NewMessage(func=is_source_post))
 async def on_post(event):
     if event.message.grouped_id:  # album parts are handled by on_album
         return
@@ -91,7 +93,7 @@ async def on_post(event):
         await deliver(topic, await event.get_chat(), [event.message])
 
 
-@client.on(events.Album(func=is_channel_post))
+@client.on(events.Album(func=is_source_post))
 async def on_album(event):
     topic = store.route(event.chat_id)
     if topic:
