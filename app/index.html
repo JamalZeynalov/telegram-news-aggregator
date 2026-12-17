@@ -333,8 +333,10 @@ function render() {
 
   const q = $("q").value.trim().toLowerCase().replace(/^@/, "");
   const rows = data.sources.filter((s) =>
-    (filter === "muted" ? s.muted : filter === "hidden" ? s.hidden && !s.muted : !s.hidden && !s.muted &&
-      (filter === "all" || (filter === "free" ? !s.topic_id : String(s.topic_id) === String(filter)))) &&
+    // A topic lists every source routed to it, hidden ones too: their posts still arrive.
+    (topic ? String(s.topic_id) === String(filter) :
+      filter === "muted" ? s.muted : filter === "hidden" ? s.hidden && !s.muted : !s.hidden && !s.muted &&
+      (filter === "all" || (filter === "free" && !s.topic_id))) &&
     (!kind || s.kind === kind) &&
     (!q || s.title.toLowerCase().includes(q) || (s.username || "").toLowerCase().includes(q)))
     .sort((a, b) => a.title.localeCompare(b.title, "uk"));
@@ -356,13 +358,13 @@ function render() {
       : s.kind === "bot" ? `<span class="mutedtag">—</span>`
       : `<select data-id="${s.id}" aria-label="Тема для ${esc(s.title)}" class="${s.topic_id ? "set" : ""}" style="--c:${s.topic_id ? topicColor(s.topic_id) : "transparent"}">${opts(s.topic_id)}</select>`;
     const acts = s.muted ? `<button class="act" data-act="unmute" data-id="${s.id}">Розглушити</button>`
-      : s.topic_id ? "" : `
+      : s.topic_id ? (s.hidden ? `<button class="act" data-act="show" data-id="${s.id}">Показати в списках</button>` : "") : `
         <button class="act" data-act="mute" data-id="${s.id}" title="В архів, без звуку, усе одразу прочитане">Заглушити</button>
         <button class="act" data-act="${s.hidden ? "show" : "hide"}" data-id="${s.id}">${s.hidden ? "Показати" : "Приховати"}</button>`;
     return `
     <div class="row">
       <div class="ico ${cls}" title="${name}">${letter}</div>
-      <div><div class="t">${esc(s.title)}</div><div class="u">${s.username ? "@" + esc(s.username) : fallback}</div></div>
+      <div><div class="t">${esc(s.title)}</div><div class="u">${s.username ? "@" + esc(s.username) : fallback}${s.hidden && s.topic_id ? " · приховане в списках, пости пересилаються" : ""}</div></div>
       ${pick}
       <div class="acts">${acts}${s.topic_id || s.muted ? "" : `
         <button class="act warn${armedLeave === s.id ? " armed" : ""}" data-act="leave" data-id="${s.id}">${armedLeave === s.id ? "Точно вийти?" : "Покинути"}</button>`}</div>
