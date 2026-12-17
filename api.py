@@ -19,6 +19,10 @@ POST /categories/delete {"id"}
 POST /keywords         {"text"}      POST /keywords/delete {"id"}
 POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99}
 POST /ads              {"enabled"?: bool, "allow"?: "@name", "disallow"?: "@name"}   the ad filter
+GET  /places/suggest?post_id=   place chips for a post (known places and new names)
+POST /places           {"name", "kind": block|allow, "stems"?, "post_id"?}   post_id: drop its copy from the group
+POST /places/update    {"id", "name"?, "kind"?, "stems"?}    POST /places/delete {"id"}
+POST /places/topic     {"topic_id", "on"}    GET /places/preview   what the location filter stops
 GET  /topics/photo?id=  {"photo": data URL | null}   the group's current picture
 POST /topics/photo     {"id", "image": data URL}   set the group's picture
 """
@@ -164,7 +168,8 @@ def make_app(d: Deps, token: str) -> web.Application:
         d.store.set_setting("ads_allowed", ",".join(sorted(allowed | set(targets))))
 
     def filters_state() -> dict:
-        return {"categories": d.dedup.categories(), "keywords": d.dedup.keywords(), "ads": ads_state()}
+        return {"categories": d.dedup.categories(), "keywords": d.dedup.keywords(), "ads": ads_state(),
+                "places": d.dedup.geo.all(), "place_topics": d.dedup.geo.topics()}
 
     async def set_ads(request):
         body = await request.json()
@@ -211,14 +216,9 @@ def make_app(d: Deps, token: str) -> web.Application:
             return web.json_response({"error": str(e)}, status=400)
         removed = False
         if body.get("post_id") and body.get("polarity", "block") == "block":
-            post = d.dedup.post(int(body["post_id"]))
-            if post and post["status"] in ("sent", "similar") and post["fwd_msg"]:
-                try:
-                    await d.unforward(post)
-                    d.dedup.mark_removed(int(body["post_id"]), cid)
-                    removed = True
-                except Exception:
-                    log.exception("could not delete the forwarded copy")
+            removed = await drop_from_group(int(body["post_id"]))
+            if removed:
+                d.dedup.mark_removed(int(body["post_id"]), cid)
         preview = d.dedup.preview(cid)
         return web.json_response({"category_id": cid, "removed": removed,
                                   "would_stop": sum(p["stopped"] for p in preview), **filters_state()})
@@ -274,6 +274,59 @@ def make_app(d: Deps, token: str) -> web.Application:
     async def delete_keyword(request):
         d.dedup.delete_keyword(int((await request.json())["id"]))
         return web.json_response(filters_state())
+
+    async def drop_from_group(post_id: int) -> bool:
+        """You marked a forwarded post as unwanted: delete the bot's copy, keep it here."""
+        post = d.dedup.post(post_id)
+        if not (post and post["status"] in ("sent", "similar") and post["fwd_msg"]):
+            return False
+        try:
+            await d.unforward(post)
+        except Exception:
+            log.exception("could not delete the forwarded copy")
+            return False
+        return True
+
+    def place_stops() -> int:
+        return sum(p["stopped"] for p in d.dedup.geo.preview())
+
+    async def place_suggest(request):
+        post = d.dedup.post(int(request.query["post_id"])) or {}
+        return web.json_response({"chips": d.dedup.geo.suggest(post.get("text") or "")})
+
+    async def add_place(request):
+        body = await request.json()
+        try:
+            pid = d.dedup.geo.add(str(body.get("name", "")), str(body.get("kind", "block")), str(body.get("stems") or ""))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        removed = False
+        if body.get("post_id") and body.get("kind", "block") == "block":
+            post_id = int(body["post_id"])
+            removed = await drop_from_group(post_id)
+            if removed:
+                d.dedup.mark_removed(post_id, None)
+        return web.json_response({"id": pid, "removed": removed, "would_stop": place_stops(), **filters_state()})
+
+    async def update_place(request):
+        body = await request.json()
+        try:
+            d.dedup.geo.update(int(body["id"]), body.get("name"), body.get("kind"), body.get("stems"))
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response({"would_stop": place_stops(), **filters_state()})
+
+    async def delete_place(request):
+        d.dedup.geo.delete(int((await request.json())["id"]))
+        return web.json_response({"would_stop": place_stops(), **filters_state()})
+
+    async def place_topic(request):
+        body = await request.json()
+        d.dedup.geo.set_topic(int(body["topic_id"]), bool(body["on"]))
+        return web.json_response(filters_state())
+
+    async def place_preview(request):
+        return web.json_response({"posts": d.dedup.geo.preview()})
 
     async def route(request):
         body = await request.json()
@@ -431,6 +484,12 @@ def make_app(d: Deps, token: str) -> web.Application:
         web.post("/categories/delete", delete_category),
         web.post("/categories/topic", category_topic),
         web.post("/keywords", add_keyword),
+        web.get("/places/suggest", place_suggest),
+        web.post("/places", add_place),
+        web.post("/places/update", update_place),
+        web.post("/places/delete", delete_place),
+        web.post("/places/topic", place_topic),
+        web.get("/places/preview", place_preview),
         web.post("/keywords/delete", delete_keyword),
     ])
     return app

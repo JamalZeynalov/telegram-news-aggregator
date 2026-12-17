@@ -51,6 +51,10 @@ section{padding:16px 20px}
 .chip.sel{background:var(--ink);color:var(--bg)}
 .ctopics{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
 .ctopics .chip{min-height:26px;padding:0 10px;font-size:12px}
+.chip.block{background:#e8452c26;color:#ff8a75}.chip.allow{background:#4fc1c626;color:var(--teal)}
+.chip.block.sel,.chip.allow.sel{outline:2px solid var(--ink)}.chip[disabled]{opacity:.7;cursor:default}
+.gedit{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px;align-items:center;margin:10px 0;padding:10px;border-radius:12px;background:var(--bg)}
+.gedit input{font-size:14px;padding:6px 10px}.gedit .row2{grid-column:2;display:flex;gap:6px;flex-wrap:wrap}
 .title-row{display:flex;align-items:baseline;gap:12px;margin:4px 0 14px}
 h2{font:800 28px/1.05 "Red Hat Display",sans-serif;margin:0}
 .title-row span{color:var(--mute)}
@@ -389,6 +393,7 @@ async function setPhoto(body) {  // {image: data URL}
   $("tphoto").classList.remove("busy");
 }
 let pdata = null, pbusy = false, topicTab = "posts", pickFor = null, openCat = null, armedCat = null;
+let geoFor = null, geoChips = null, openGeo = false, geoSel = null, geoPv = null, armedPlace = null;
 const previews = {};
 
 function postsKey() { return data?.topics.some((t) => String(t.id) === String(filter)) ? String(filter) : ""; }
@@ -415,7 +420,10 @@ function postCard(p, showTopic) {
   const badge = p.status !== "sent" ? `<span class="badge ${p.status}">${STATUS[p.status] || p.status}</span>` : "";
   let acts = "";
   if (p.status === "filtered") acts = `<button class="act" data-keep="${p.id}">✅ Це важливе, переслати</button>`;
-  else if (p.text) acts = `<button class="act warn" data-pick="${p.id}">🚫 Таке не пересилати</button>`;
+  else if (p.text) acts = `<button class="act warn" data-pick="${p.id}">🚫 Таке не пересилати · категорія</button>`;
+  const geoOn = p.text && p.status !== "filtered" && (pdata.place_topics || []).includes(p.topic_id);
+  const geoRow = geoOn ? `<div class="pacts"><button class="act warn" data-geo="${p.id}">📍 Не пересилати · локація</button></div>` : "";
+  const geoPick = geoFor === p.id ? geoPicker(p) : "";
   const picker = pickFor === p.id ? `<div class="picker"><span>Додати як приклад у категорію:</span>
       ${pdata.categories.map((c) => `<button class="chip" data-addto="${c.id}" data-post="${p.id}">${esc(c.name)}</button>`).join("")}
       <input type="text" id="newCatName" placeholder="Нова категорія, напр. «Тривоги»" aria-label="Нова категорія">
@@ -424,8 +432,57 @@ function postCard(p, showTopic) {
     <div class="ph"><b>${esc(p.source)}</b>${showTopic ? `<span>→ ${esc(p.topic || "?")}</span>` : ""}<span>${ago(p.t)}</span>${badge}</div>
     ${p.reason ? `<div class="why">${esc(p.reason)}</div>` : ""}
     <div class="ptext">${esc(p.text) || "<i>без тексту</i>"}</div>
-    <div class="pacts">${acts}${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Відкрити в Telegram</a>` : ""}</div>${picker}
+    <div class="pacts">${acts}${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Відкрити в Telegram</a>` : ""}</div>${geoRow}${picker}${geoPick}
   </div>`;
+}
+
+function geoPicker(p) {
+  if (!geoChips) return `<div class="picker"><span>Шукаю назви…</span></div>`;
+  const kept = geoChips.filter((c) => c.kind === "allow").map((c) => c.name);
+  return `<div class="picker"><span>Не пересилати пости про:</span>
+    ${geoChips.map((c) => c.kind === "block" ? `<button class="chip block" disabled title="Вже в «Не пересилати»">✓ ${esc(c.name)}</button>`
+      : c.kind === "allow" ? `<button class="chip allow" disabled title="У «Завжди пропускати»">${esc(c.name)}</button>`
+      : `<button class="chip" data-geoadd="${esc(c.name)}" data-post="${p.id}">${esc(c.name)}</button>`).join("") || `<span>назв не знайшов</span>`}
+    <input type="text" id="geoName" placeholder="Інша назва, напр. «Малокатеринівка»" aria-label="Назва місця">
+    <button class="primary" data-geoadd="" data-post="${p.id}">Додати</button><button class="x" data-geo="${p.id}" aria-label="Скасувати">✕</button>
+    ${kept.length ? `<span>У пості є «${esc(kept.join("», «"))}» зі списку «Завжди пропускати», тож такі пости проходитимуть. Цей пост однаково зникне з групи.</span>` : ""}</div>`;
+}
+
+function geoCard() {
+  const pl = pdata.places || [], tops = pdata.place_topics || [];
+  const hits = pl.reduce((a, p) => a + p.hits, 0);
+  const chips = (kind) => pl.filter((p) => p.kind === kind).map((p) =>
+    `<button class="chip ${kind}${geoSel === p.id ? " sel" : ""}" data-gsel="${p.id}" title="${esc(p.stems)}">${esc(p.name)}${p.hits ? ` · ${p.hits}` : ""}</button>`).join("") || `<span class="u">порожньо</span>`;
+  const sel = pl.find((p) => p.id === geoSel);
+  const other = sel && sel.kind === "block" ? "«Завжди пропускати»" : "«Не пересилати»";
+  const editor = sel ? `<div class="gedit">
+      <span class="u">Назва</span><input type="text" id="gName" value="${esc(sel.name)}" aria-label="Назва місця">
+      <span class="u">Основи слів</span><input type="text" id="gStems" value="${esc(sel.stems)}" aria-label="Основи слів через кому">
+      <div class="row2"><span class="u">Через кому. Слово в пості має починатися з основи: «харків» знайде Харківщину, а Харкові й Харковом теж (і→о додається само).</span></div>
+      <div class="row2"><button class="primary" data-gsave="${sel.id}">Зберегти</button><button class="act" data-gmove="${sel.id}">Перенести в ${other}</button>
+        <button class="act warn${armedPlace === sel.id ? " armed" : ""}" data-gdel="${sel.id}">${armedPlace === sel.id ? "Точно видалити?" : "Видалити"}</button><button class="x" data-gsel="${sel.id}" aria-label="Закрити">✕</button></div></div>` : "";
+  return `<div class="cat">
+    <div class="head"><h3>📍 Локації</h3><span class="u">спрацювала ${hits}×</span>
+      <button class="act" data-gopen>${openGeo ? "Згорнути" : "Налаштувати"}</button></div>
+    <div class="u">Без ШІ: шукає назви міст і областей. Пост не пересилається, якщо в ньому є місце зі списку «Не пересилати» і немає жодного зі списку «Завжди пропускати». «з Київщини» (звідки летить) не рахується. Нові села й міста найпростіше додавати кнопкою «📍» на пості.</div>
+    <div class="ctopics"><span class="u">Діє в темах:</span>${data.topics.map((t) => {
+      const on = tops.includes(t.id);
+      return `<button class="chip${on ? " sel" : ""}" data-gtopic="${t.id}" data-on="${on ? 0 : 1}" aria-pressed="${on}">${esc(t.name)}</button>`;
+    }).join("")}</div>
+    ${openGeo ? `
+      <div class="sub">✅ Завжди пропускати</div><div class="ctopics">${chips("allow")}</div>
+      <div class="sub">🚫 Не пересилати</div><div class="ctopics">${chips("block")}</div>
+      ${editor}
+      <div class="picker"><input type="text" id="gNew" placeholder="Нове місце, напр. «Кременчук»" aria-label="Нове місце">
+        <button class="act warn" data-gnew="block">Не пересилати</button><button class="act" data-gnew="allow">Завжди пропускати</button></div>
+      <div class="pv"><div class="sub">Що вона зробила б з постами за тиждень (червоне зупинить, сіре пропустить):</div>
+        ${geoPv == null ? `<div class="u">Рахую…</div>` : geoPv.length ? geoPv.map((r) => `<div class="r ${r.stopped ? "stop" : "no"}"><span class="sc" title="${esc(r.place)}">📍</span><span class="t">${esc(r.stopped ? r.place : "✅ " + r.kept_by)}</span><span class="t" title="${esc(r.text)}">${esc(r.text) || "<i>без тексту</i>"}</span></div>`).join("") : `<div class="u">Серед останніх постів назв зі списку немає.</div>`}
+      </div>` : ""}
+  </div>`;
+}
+async function loadGeoPv() {
+  try { geoPv = (await api("/places/preview")).posts; } catch (e) { geoPv = []; }
+  render();
 }
 
 function catCard(c) {
@@ -522,6 +579,7 @@ function renderSpecial(q, topic) {
   $("viewCount").textContent = `${pdata.categories.length} категорій`;
   v.innerHTML = `<p class="note">Категорія вчиться на прикладах: пост не пересилається, якщо він схожий на приклад «не пересилати» не менше, ніж на поріг, і при цьому не ближчий до прикладу «пересилати». Порівнюється зміст, а не слова, тож працює і з іншими формулюваннями, і російською. Найпростіше додавати приклади прямо зі сторінки постів.</p>
     ${adsCard()}
+    ${geoCard()}
     ${pdata.categories.map(catCard).join("")}
     <div class="newcat"><div class="sub" style="margin-top:0">Нова категорія</div>
       <div class="picker" style="border:0;margin:0;padding:0"><input type="text" id="ncName" placeholder="Назва, напр. «Тривоги»" aria-label="Назва категорії" style="flex:0 1 220px">
@@ -535,7 +593,7 @@ function renderSpecial(q, topic) {
 async function call(path, body, okMsg) {
   try {
     const r = await api(path, body);
-    if (r.categories) { pdata.categories = r.categories; pdata.keywords = r.keywords; if (r.ads) pdata.ads = r.ads; }
+    if (r.categories) { pdata.categories = r.categories; pdata.keywords = r.keywords; if (r.ads) pdata.ads = r.ads; pdata.places = r.places; pdata.place_topics = r.place_topics; }
     if (okMsg) toast(typeof okMsg === "function" ? okMsg(r) : okMsg);
     return r;
   } catch (err) { toast("Не вдалося: " + err.message); return null; }
@@ -546,7 +604,49 @@ const stopMsg = (r) => (r.removed ? "Прибрано з групи. " : "Дод
 async function onSpecialClick(e) {
   const t = (sel) => e.target.closest(sel);
   let b;
-  if ((b = t("[data-pick]"))) { const id = Number(b.dataset.pick); pickFor = pickFor === id ? null : id; render(); setTimeout(() => $("newCatName")?.focus(), 0); }
+  const placeMsg = (r) => `Зараз локації зупинили б ${r.would_stop} з постів за тиждень`;
+  if ((b = t("[data-geo]"))) {
+    const id = Number(b.dataset.geo);
+    geoFor = geoFor === id ? null : id; geoChips = null; pickFor = null; render();
+    if (geoFor) { try { geoChips = (await api("/places/suggest?post_id=" + id)).chips; } catch (err) { geoChips = []; } render(); }
+    return;
+  }
+  if ((b = t("[data-geoadd]"))) {
+    const name = b.dataset.geoadd || $("geoName").value.trim(); if (!name) { toast("Напиши назву місця"); return; }
+    b.disabled = true; document.activeElement?.blur(); geoFor = null;
+    await call("/places", { name, kind: "block", post_id: Number(b.dataset.post) }, (r) => (r.removed ? "Прибрано з групи. " : "Додано. ") + `«${name}» більше не пересилається. ` + placeMsg(r));
+    geoPv = null; loadPosts(); return;
+  }
+  if (t("[data-gopen]")) { openGeo = !openGeo; geoSel = null; if (openGeo) { geoPv = null; loadGeoPv(); } render(); return; }
+  if ((b = t("[data-gsel]"))) { const id = Number(b.dataset.gsel); geoSel = geoSel === id ? null : id; armedPlace = null; render(); return; }
+  if ((b = t("[data-gtopic]"))) {
+    const on = b.dataset.on === "1", name = b.textContent;
+    await call("/places/topic", { topic_id: Number(b.dataset.gtopic), on }, on ? `Локації тепер діють у темі «${name}»` : `У темі «${name}» локації більше не діють`);
+    if (openGeo) loadGeoPv(); render(); return;
+  }
+  if ((b = t("[data-gsave]"))) {
+    document.activeElement?.blur();
+    const r = await call("/places/update", { id: Number(b.dataset.gsave), name: $("gName").value, stems: $("gStems").value }, (r) => "Збережено. " + placeMsg(r));
+    if (r) loadGeoPv(); render(); return;
+  }
+  if ((b = t("[data-gmove]"))) {
+    const p = pdata.places.find((x) => x.id === Number(b.dataset.gmove));
+    const r = await call("/places/update", { id: p.id, kind: p.kind === "block" ? "allow" : "block" }, (r) => "Перенесено. " + placeMsg(r));
+    if (r) loadGeoPv(); render(); return;
+  }
+  if ((b = t("[data-gdel]"))) {
+    const id = Number(b.dataset.gdel);
+    if (armedPlace !== id) { armedPlace = id; render(); return; }
+    armedPlace = null; geoSel = null;
+    const r = await call("/places/delete", { id }, (r) => "Видалено. " + placeMsg(r)); if (r) loadGeoPv(); render(); return;
+  }
+  if ((b = t("[data-gnew]"))) {
+    const name = $("gNew").value.trim(); if (!name) { toast("Напиши назву місця"); return; }
+    document.activeElement?.blur();
+    const r = await call("/places", { name, kind: b.dataset.gnew }, (r) => `«${name}» додано. ` + placeMsg(r));
+    if (r) { geoSel = r.id; loadGeoPv(); } render(); return;
+  }
+  if ((b = t("[data-pick]"))) { const id = Number(b.dataset.pick); pickFor = pickFor === id ? null : id; geoFor = null; render(); setTimeout(() => $("newCatName")?.focus(), 0); }
   else if ((b = t("[data-addto]"))) { b.disabled = true; pickFor = null; await call("/examples", { category_id: Number(b.dataset.addto), post_id: Number(b.dataset.post) }, stopMsg); loadPosts(); }
   else if ((b = t("[data-newcat]"))) {
     const name = $("newCatName").value.trim(); if (!name) { toast("Напиши назву категорії"); return; }
@@ -652,7 +752,7 @@ function bind() {
   $("pview").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !e.target.matches("input[type=text]")) return;
     e.preventDefault();
-    const btn = e.target.parentElement.querySelector("button.primary, [data-addex], [data-addkw]");
+    const btn = e.target.parentElement.querySelector("button.primary, [data-addex], [data-addkw], [data-gnew]");
     btn?.click();
   });
   $("ddMode").addEventListener("click", (e) => {
@@ -712,7 +812,7 @@ async function start() {
   loading("Завантажую канали…", "Читаю список твоїх каналів і груп.");
   for (let i = 0; i < 6 && !(await load(true)); i++) await new Promise((r) => setTimeout(r, 2000));
   if (!data) { gate("Агрегатор запущено, але він не відповідає. Спробуй ще раз за хвилину.", "Спробувати ще", start); setStatus(false, "Не відповідає"); return; }
-  clearInterval(timer); timer = setInterval(() => { load(); if (!$("pview").hidden && filter !== "filters" && pickFor == null) loadPosts(); }, 10000);
+  clearInterval(timer); timer = setInterval(() => { load(); if (!$("pview").hidden && filter !== "filters" && pickFor == null && geoFor == null) loadPosts(); }, 10000);
 }
 
 async function boot() {

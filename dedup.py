@@ -24,6 +24,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+import geo
+
 log = logging.getLogger("dedup")
 
 MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
@@ -135,6 +137,7 @@ class Dedup:
             if col not in cols:
                 self.db.execute(f"ALTER TABLE posts ADD COLUMN {col} {decl}")
         self.migrate_old_filters()
+        self.geo = geo.Places(db)
 
     # ---------- model ----------
 
@@ -367,6 +370,9 @@ class Dedup:
                 self.db.execute("UPDATE filters SET hits = hits + 1 WHERE id=?", (fid,))
                 self.db.commit()
                 return f"ключове слово «{label}»", 1.0, None
+        place = self.geo.check(raw_text, topic_id)
+        if place:
+            return f"локація «{place}»", 1.0, None
         if sig.vector is None:
             return None
         best = None
@@ -424,7 +430,7 @@ class Dedup:
         return dict(zip(("text", "topic_id", "source_id", "src_msgs", "filter_cat", "ad_targets",
                          "status", "fwd_chat", "fwd_msg"), row))
 
-    def mark_removed(self, post_id: int, category_id: int) -> None:
+    def mark_removed(self, post_id: int, category_id: int | None) -> None:
         """You said "not this" about a forwarded post: its copy left the group."""
         self.db.execute("""UPDATE posts SET status='filtered', reason='прибрано з групи вручну',
                            filter_cat=?, fwd_msg=0 WHERE id=?""", (category_id, post_id))
