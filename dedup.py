@@ -42,6 +42,10 @@ DEFAULT_THRESHOLD = 0.80
 RECENT_WINDOW = 10 * 60
 DEFAULT_RECENT_THRESHOLD = 0.70
 DEFAULT_FILTER_THRESHOLD = 0.78  # per category; the app shows what it would stop
+# A channel sometimes posts the text first and the same text with a photo a minute later:
+# the photo version replaces the one already in the group.
+REPOST_WINDOW = 10 * 60
+REPOST_SCORE = 0.97
 
 _URL = re.compile(r"https?://\S+|t\.me/\S+|www\.\S+")
 _TAG = re.compile(r"[@#]\w+")
@@ -222,6 +226,29 @@ class Dedup:
                     best = Match(pid, "text", score, title, fchat, fmsg, note)
         return best
 
+    def photo_repost(self, topic_id: int, source_id: int, sig: Signature) -> dict | None:
+        """The same channel's recent post with this text but no photo, still in the group."""
+        if sig.phash is None or not sig.text:
+            return None
+        rows = self.db.execute(
+            """SELECT id, text, vector, fwd_chat, fwd_msg, src_msgs FROM posts
+               WHERE topic_id=? AND source_id=? AND ts>? AND phash IS NULL AND fwd_msg>0
+               AND status IN ('sent', 'similar') ORDER BY ts DESC""",
+            (topic_id, source_id, time.time() - REPOST_WINDOW),
+        ).fetchall()
+        for pid, text, vec, fchat, fmsg, src in rows:
+            same = clean_text(text) == sig.text
+            if not same and sig.vector is not None and vec is not None and len(sig.text) >= MIN_TEXT:
+                same = float(np.frombuffer(vec, dtype=np.float32) @ sig.vector) >= REPOST_SCORE
+            if same:
+                return {"id": pid, "fwd_chat": fchat, "fwd_msg": fmsg, "src_msgs": src}
+        return None
+
+    def mark_replaced(self, post_id: int, new_id: int) -> None:
+        self.db.execute("""UPDATE posts SET status='dup', reason='замінено тим самим постом з фото',
+                           dup_of=?, score=1.0, fwd_msg=0 WHERE id=?""", (new_id, post_id))
+        self.db.commit()
+
     def seen(self, topic_id: int, source_id: int, msg_id: int) -> bool:
         """Already handled this message (Telegram replays updates after a reconnect)."""
         return self.db.execute(
@@ -235,10 +262,10 @@ class Dedup:
                  status: str = "sent", reason: str | None = None,
                  src_msgs: str = "", filter_cat: int | None = None,
                  dup_of: int | None = None, score: float | None = None,
-                 ad_targets: str | None = None) -> None:
+                 ad_targets: str | None = None) -> int:
         # SQLite INTEGER is signed 64-bit: store the hash as signed.
         ph = None if sig.phash is None else (sig.phash - 2**64 if sig.phash >= 2**63 else sig.phash)
-        self.db.execute(
+        cur = self.db.execute(
             """INSERT INTO posts (topic_id, ts, source_id, source_title, source_link,
                                   fwd_chat, fwd_msg, vector, phash, text, status, reason,
                                   src_msgs, filter_cat, dup_of, score, ad_targets)
@@ -249,6 +276,7 @@ class Dedup:
         )
         self.db.execute("DELETE FROM posts WHERE ts<?", (time.time() - KEEP_POSTS,))
         self.db.commit()
+        return cur.lastrowid
 
     def set_note(self, post_id: int, note_msg: int) -> None:
         self.db.execute("UPDATE posts SET note_msg=? WHERE id=?", (note_msg, post_id))

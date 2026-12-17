@@ -157,7 +157,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
     raw_text = "\n".join(m.message for m in messages if m.message)
     mode, threshold, recent_threshold = dedup_settings()
     sig = dd.Signature(text="")
-    match = blocked = ad = None
+    match = blocked = ad = repost = None
     try:
         ad = await ad_verdict(chat, messages)
     except Exception:
@@ -166,7 +166,9 @@ async def deliver(topic: Topic, chat, messages) -> None:
     try:
         sig = await dedup.signature(client, messages)
         blocked = blocked or dedup.check_filters(raw_text, sig, topic.id)
-        if not blocked and mode != "off":
+        if not blocked:
+            repost = dedup.photo_repost(topic.id, chat.id, sig)
+        if not blocked and not repost and mode != "off":
             match = dedup.find(topic.id, chat.id, sig, threshold, recent_threshold)
     except Exception:
         log.exception("dedup check failed")
@@ -182,8 +184,11 @@ async def deliver(topic: Topic, chat, messages) -> None:
         status = "similar" if match else "sent"
         if match:  # shadow mode: forward anyway, flag it only in the admin
             reason = f"схоже на «{match.source_title}» ({pct})"
+        if repost:
+            reason = "замінив той самий пост без фото"
+    new_id = None
     try:
-        dedup.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig,
+        new_id = dedup.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig,
                        raw_text=raw_text, status=status, reason=reason,
                        src_msgs=",".join(str(m.id) for m in messages),
                        filter_cat=blocked[2] if blocked else None,
@@ -192,6 +197,13 @@ async def deliver(topic: Topic, chat, messages) -> None:
                        ad_targets=",".join(sorted(ad.targets)) if ad else None)
     except Exception:
         log.exception("could not store the post")
+    if repost and fwd_id:
+        try:
+            await unforward(repost)
+            if new_id:
+                dedup.mark_replaced(repost["id"], new_id)
+        except Exception:
+            log.exception("could not remove the post without a photo")
 
     await client.send_read_acknowledge(chat, max_id=max(m.id for m in messages))
     log.info("%s → %s #%s%s", title, topic.name, messages[0].id,
