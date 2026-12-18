@@ -153,6 +153,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .ptext.open{display:block;-webkit-line-clamp:unset;overflow:visible}
 .more{display:inline-block;margin:-4px 0 8px;font-size:13px;font-weight:700;color:var(--mute);cursor:pointer;user-select:none}
 .more:hover{color:var(--ink)}
+.more[hidden]{display:none}
 .drow .more,.dgroup .more{margin:2px 0 0}
 .dsum{display:flex;gap:18px;margin:0 0 14px;font-size:13px;color:var(--mute)}
 .dsum b{color:var(--ink);font:700 22px "Red Hat Display",sans-serif;display:block}
@@ -413,8 +414,12 @@ function fitMore() {
     link.textContent = open ? "менше" : "більше";
   });
 }
-new MutationObserver(() => requestAnimationFrame(fitMore)).observe(document.body, { childList: true, subtree: true });
-addEventListener("resize", () => requestAnimationFrame(fitMore));
+// Not requestAnimationFrame: WebKit pauses it while the app's window is hidden or on another Space.
+let fitTimer = 0;
+const fitSoon = () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitMore, 0); };
+new MutationObserver(fitSoon).observe(document.body, { childList: true, subtree: true });
+addEventListener("resize", fitSoon);
+document.addEventListener("visibilitychange", fitSoon);
 
 function postsKey() { return data?.topics.some((t) => String(t.id) === String(filter)) ? String(filter) : ""; }
 async function loadPosts() {
