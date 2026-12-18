@@ -209,14 +209,21 @@ class Dedup:
     # ---------- lookup / remember ----------
 
     def find(self, topic_id: int, source_id: int, sig: Signature, threshold: float,
-             recent_threshold: float = DEFAULT_RECENT_THRESHOLD) -> Match | None:
+             recent_threshold: float = DEFAULT_RECENT_THRESHOLD,
+             alone: set[int] = frozenset()) -> Match | None:
+        """The best earlier post like this one. Topics in `alone` are compared only within
+        themselves; the rest are compared with each other (the same news in Новини and Fun News)."""
         if (sig.vector is None or len(sig.text) < MIN_TEXT) and sig.phash is None:
             return None
+        if topic_id in alone:
+            where, args = "topic_id=?", [topic_id]
+        else:
+            where, args = f"topic_id NOT IN ({','.join('?' * len(alone)) or 'NULL'})", list(alone)
         rows = self.db.execute(
-            """SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash, ts, source_id, text
-               FROM posts WHERE topic_id=? AND ts>? AND status IN ('sent', 'similar')
+            f"""SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash, ts, source_id, text
+               FROM posts WHERE {where} AND ts>? AND status IN ('sent', 'similar')
                ORDER BY ts DESC""",
-            (topic_id, time.time() - WINDOW),
+            (*args, time.time() - WINDOW),
         ).fetchall()
         now = time.time()
         best: Match | None = None
@@ -474,6 +481,20 @@ class Dedup:
                  "group_chat": fc, "group_msg": fm, "text": tx or "", "status": st, "reason": rs,
                  "filter_cat": fcat, "dup_of": dof, "score": sc, "ad": ad is not None}
                 for i, ts, tid, tn, src, sl, fc, fm, tx, st, rs, fcat, dof, sc, ad in rows]
+
+    def originals(self, posts: list[dict]) -> list[dict]:
+        """Originals of these duplicates that sit in another topic (or are older than the list)."""
+        have = {p["id"] for p in posts}
+        want = sorted({p["dup_of"] for p in posts if p["dup_of"] and p["dup_of"] not in have})
+        if not want:
+            return []
+        rows = self.db.execute(
+            f"""SELECT p.id, p.ts, p.topic_id, t.name, p.source_title, p.source_link, p.fwd_chat, p.fwd_msg, p.text
+                FROM posts p LEFT JOIN topics t ON t.id = p.topic_id WHERE p.id IN ({','.join('?' * len(want))})""",
+            want).fetchall()
+        return [{"id": i, "t": ts, "topic_id": tid, "topic": tn, "source": src, "source_link": sl,
+                 "group_chat": fc, "group_msg": fm, "text": tx or ""}
+                for i, ts, tid, tn, src, sl, fc, fm, tx in rows]
 
     def post(self, post_id: int) -> dict | None:
         row = self.db.execute(

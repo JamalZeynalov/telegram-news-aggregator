@@ -17,7 +17,7 @@ GET  /categories/preview?id=&threshold=   recent posts the category would stop
 POST /categories/update {"id", "name"?, "threshold"?}
 POST /categories/delete {"id"}
 POST /keywords         {"text"}      POST /keywords/delete {"id"}
-POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99}
+POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99, "alone": {"topic_id", "on"}}
 POST /ads              {"enabled"?: bool, "allow"?: "@name", "disallow"?: "@name"}   the ad filter
 GET  /places/suggest?post_id=   place chips for a post (known places and new names)
 POST /places           {"name", "kind": block|allow, "stems"?, "post_id"?}   post_id: drop its copy from the group
@@ -147,6 +147,7 @@ def make_app(d: Deps, token: str) -> web.Application:
             "recent_threshold": float(d.store.get_setting("dedup_recent_threshold")
                                       or dedup.DEFAULT_RECENT_THRESHOLD),
             "recent_minutes": dedup.RECENT_WINDOW // 60,
+            "alone": [int(t) for t in (d.store.get_setting("dedup_alone") or "").split(",") if t.strip()],
         }
 
     async def set_dedup(request):
@@ -157,6 +158,11 @@ def make_app(d: Deps, token: str) -> web.Application:
             d.store.set_setting("dedup_mode", body["mode"])
         if "threshold" in body:
             d.store.set_setting("dedup_threshold", str(min(0.99, max(0.5, float(body["threshold"])))))
+        if "alone" in body:  # {"alone": {"topic_id": int, "on": bool}}: compare only inside the topic
+            alone = {int(t) for t in (d.store.get_setting("dedup_alone") or "").split(",") if t.strip()}
+            tid = int(body["alone"]["topic_id"])
+            alone = alone | {tid} if body["alone"].get("on") else alone - {tid}
+            d.store.set_setting("dedup_alone", ",".join(map(str, sorted(alone))))
         if "recent_threshold" in body:
             d.store.set_setting("dedup_recent_threshold",
                                 str(min(0.99, max(0.5, float(body["recent_threshold"])))))
@@ -188,8 +194,9 @@ def make_app(d: Deps, token: str) -> web.Application:
 
     async def posts(request):
         topic = request.query.get("topic")
+        posts = d.dedup.recent_posts(int(topic) if topic else None)
         return web.json_response({
-            "posts": d.dedup.recent_posts(int(topic) if topic else None),
+            "posts": posts, "originals": d.dedup.originals(posts),
             **filters_state(), "dedup": dedup_state()})
 
     async def text_from_link(link: str) -> str:

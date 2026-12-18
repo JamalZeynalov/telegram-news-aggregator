@@ -81,6 +81,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .act.armed{background:var(--red);color:#fff}
 .dd{background:var(--panel);border-radius:14px;padding:14px;margin-bottom:18px}
 .dd p{margin:6px 0 10px;color:var(--mute);font-size:12px}
+.ddt{margin:0 0 12px}.ddt .u{display:block;margin-bottom:6px;font-size:12px;color:var(--mute)}
 .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--bg);border-radius:10px;padding:3px}
 .seg button{min-height:30px;font-size:13px;background:none;padding:0}
 .seg button.sel{background:var(--blue);font-weight:600}
@@ -210,6 +211,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
       </div>
       <p id="ddHint"></p>
       <label class="sl"><span class="slh"><span>Схожість</span><b id="ddThrV"></b></span><input type="range" id="ddThr" min="0.5" max="0.95" step="0.01"></label>
+      <div class="ddt"><span class="u">Шукати повтори між темами. Вимкнена тема порівнюється лише сама з собою.</span><div class="chips" id="ddAlone"></div></div>
       <label class="sl" title="Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий"><span class="slh"><span>Схожість у межах 10 хвилин</span><b id="ddRecV"></b></span><input type="range" id="ddRec" min="0.5" max="0.95" step="0.01"></label>
     </div>
     <h3>Останні пересилання</h3><div id="feed"></div>
@@ -558,7 +560,7 @@ function adsCard() {
 }
 
 function renderDups(v, q) {
-  const byId = new Map(pdata.posts.map((p) => [p.id, p]));
+  const byId = new Map([...(pdata.originals || []), ...pdata.posts].map((p) => [p.id, p]));
   const groups = new Map();
   for (const p of pdata.posts) {
     if (!p.dup_of || (p.status !== "similar" && p.status !== "dup")) continue;
@@ -581,7 +583,7 @@ function renderDups(v, q) {
     const olink = o && (o.group_msg ? groupLink(o.group_chat, o.group_msg) : safeLink(o.source_link));
     return `<div class="dgroup">
       <div class="orig"><div class="lbl">Оригінал</div>
-        ${o ? `<div class="ph"><b>${esc(o.source)}</b><span>${ago(o.t)}</span>${olink ? `<a href="${esc(olink)}" target="_blank" rel="noopener">Відкрити</a>` : ""}</div>
+        ${o ? `<div class="ph"><b>${esc(o.source)}</b>${o.topic_id !== dups[0].topic_id ? `<span>у темі «${esc(o.topic || "?")}»</span>` : ""}<span>${ago(o.t)}</span>${olink ? `<a href="${esc(olink)}" target="_blank" rel="noopener">Відкрити</a>` : ""}</div>
         ${ptext("o" + o.id, o.text)}` : `<div class="u">Оригінал старший за тиждень</div>`}</div>
       ${dups.sort((a, b) => a.t - b.t).map((p) => {
         const link = p.group_msg ? groupLink(p.group_chat, p.group_msg) : safeLink(p.source_link);
@@ -738,6 +740,9 @@ function renderDedup() {
   if (document.activeElement !== $("ddRec")) $("ddRec").value = data.dedup.recent_threshold;
   $("ddRecV").textContent = Math.round($("ddRec").value * 100) + "%";
   for (const id of ["ddThr", "ddRec"]) $(id)._place?.();
+  const alone = data.dedup.alone || [];
+  $("ddAlone").innerHTML = data.topics.map((t) => { const on = !alone.includes(t.id);
+    return `<button class="chip${on ? " sel" : ""}" data-dalone="${t.id}" aria-pressed="${on}" title="${on ? "Натисни, щоб шукати повтори лише всередині теми" : "Натисни, щоб шукати повтори і в інших темах"}">${esc(t.name)}</button>`; }).join("");
 }
 async function setDedup(body) {
   try { data.dedup = await api("/dedup", body); renderDedup(); }
@@ -799,6 +804,11 @@ function bind() {
   $("ddMode").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     setDedup({ mode: b.dataset.m }).then(() => toast({ off: "Пошук дублікатів вимкнено", shadow: "Тестовий режим: лише позначаю схожі", on: "Дублікати більше не пересилаються" }[b.dataset.m]));
+  });
+  $("ddAlone").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-dalone]"); if (!b) return;
+    const tid = Number(b.dataset.dalone), name = b.textContent, alone = b.classList.contains("sel");
+    setDedup({ alone: { topic_id: tid, on: alone } }).then(() => toast(alone ? `«${name}»: повтори шукаю лише всередині теми` : `«${name}»: повтори шукаю і в інших темах`));
   });
   $("ddThr").addEventListener("input", () => { $("ddThrV").textContent = Math.round($("ddThr").value * 100) + "%"; });
   $("ddThr").addEventListener("change", () => setDedup({ threshold: Number($("ddThr").value) }).then(() => toast("Поріг схожості: " + $("ddThrV").textContent)));

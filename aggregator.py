@@ -111,6 +111,11 @@ async def ad_verdict(chat, messages) -> "ads.Verdict | None":
     return verdict if verdict.is_ad else None
 
 
+def dedup_alone() -> set[int]:
+    """Topics whose duplicates are looked for only inside the topic (Радар: alerts aren't news)."""
+    return {int(t) for t in (store.get_setting("dedup_alone") or "").split(",") if t.strip()}
+
+
 def dedup_settings() -> tuple[str, float, float]:
     mode = store.get_setting("dedup_mode") or dd.DEFAULT_MODE
     threshold = float(store.get_setting("dedup_threshold") or dd.DEFAULT_THRESHOLD)
@@ -169,7 +174,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
         if not blocked:
             repost = dedup.photo_repost(topic.id, chat.id, sig)
         if not blocked and not repost and mode != "off":
-            match = dedup.find(topic.id, chat.id, sig, threshold, recent_threshold)
+            match = dedup.find(topic.id, chat.id, sig, threshold, recent_threshold, dedup_alone())
     except Exception:
         log.exception("dedup check failed")
     pct = f"{match.score:.0%}" if match else ""
