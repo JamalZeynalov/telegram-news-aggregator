@@ -271,7 +271,7 @@ class Dedup:
                                   src_msgs, filter_cat, dup_of, score, ad_targets)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (topic_id, time.time(), source_id, source_title, source_link, fwd_chat, fwd_msg,
-             None if sig.vector is None else sig.vector.tobytes(), ph, raw_text[:1500],
+             None if sig.vector is None else sig.vector.tobytes(), ph, raw_text[:4096],
              status, reason, src_msgs, filter_cat, dup_of, score, ad_targets),
         )
         self.db.execute("DELETE FROM posts WHERE ts<?", (time.time() - KEEP_POSTS,))

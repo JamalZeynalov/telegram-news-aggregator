@@ -150,6 +150,10 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .drow.dup .meter span{background:#ff8a75}
 .drow .sc{font:700 18px "Red Hat Display",sans-serif}
 .drow .ptext{margin:2px 0 0;-webkit-line-clamp:2;font-size:14px}
+.ptext.open{display:block;-webkit-line-clamp:unset;overflow:visible}
+.more{display:inline-block;margin:-4px 0 8px;font-size:13px;font-weight:700;color:var(--mute);cursor:pointer;user-select:none}
+.more:hover{color:var(--ink)}
+.drow .more,.dgroup .more{margin:2px 0 0}
 .dsum{display:flex;gap:18px;margin:0 0 14px;font-size:13px;color:var(--mute)}
 .dsum b{color:var(--ink);font:700 22px "Red Hat Display",sans-serif;display:block}
 .newcat{background:none;border:1px dashed var(--line);border-radius:16px;padding:14px 16px;margin-bottom:22px}
@@ -397,6 +401,20 @@ async function setPhoto(body) {  // {image: data URL}
 let pdata = null, pbusy = false, topicTab = "posts", pickFor = null, openCat = null, armedCat = null;
 let geoFor = null, geoChips = null, openGeo = false, geoSel = null, geoPv = null, armedPlace = null;
 const previews = {};
+// Long post texts are clamped to a few lines; "більше" opens the whole text, "менше" folds it back.
+const openTexts = new Set();
+const ptext = (key, text) => `<div class="ptext${openTexts.has(key) ? " open" : ""}" data-tk="${key}">${esc(text) || "<i>без тексту</i>"}</div><span class="more" data-more="${key}" role="button" tabindex="0" hidden></span>`;
+function fitMore() {
+  document.querySelectorAll(".ptext[data-tk]").forEach((el) => {
+    const link = el.nextElementSibling;
+    if (!link || !link.matches(".more")) return;
+    const open = el.classList.contains("open");
+    link.hidden = !open && el.scrollHeight <= el.clientHeight + 1;
+    link.textContent = open ? "менше" : "більше";
+  });
+}
+new MutationObserver(() => requestAnimationFrame(fitMore)).observe(document.body, { childList: true, subtree: true });
+addEventListener("resize", () => requestAnimationFrame(fitMore));
 
 function postsKey() { return data?.topics.some((t) => String(t.id) === String(filter)) ? String(filter) : ""; }
 async function loadPosts() {
@@ -433,7 +451,7 @@ function postCard(p, showTopic) {
   return `<div class="post ${p.status}">
     <div class="ph"><b>${esc(p.source)}</b>${showTopic ? `<span>→ ${esc(p.topic || "?")}</span>` : ""}<span>${ago(p.t)}</span>${badge}</div>
     ${p.reason ? `<div class="why">${esc(p.reason)}</div>` : ""}
-    <div class="ptext">${esc(p.text) || "<i>без тексту</i>"}</div>
+    ${ptext("p" + p.id, p.text)}
     <div class="pacts">${acts}${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Відкрити в Telegram</a>` : ""}</div>${geoRow}${picker}${geoPick}
   </div>`;
 }
@@ -551,14 +569,14 @@ function renderDups(v, q) {
     return `<div class="dgroup">
       <div class="orig"><div class="lbl">Оригінал</div>
         ${o ? `<div class="ph"><b>${esc(o.source)}</b><span>${ago(o.t)}</span>${olink ? `<a href="${esc(olink)}" target="_blank" rel="noopener">Відкрити</a>` : ""}</div>
-        <div class="ptext">${esc(o.text) || "<i>без тексту</i>"}</div>` : `<div class="u">Оригінал старший за тиждень</div>`}</div>
+        ${ptext("o" + o.id, o.text)}` : `<div class="u">Оригінал старший за тиждень</div>`}</div>
       ${dups.sort((a, b) => a.t - b.t).map((p) => {
         const link = p.group_msg ? groupLink(p.group_chat, p.group_msg) : safeLink(p.source_link);
         const sc = p.score ?? 0;
         return `<div class="drow ${p.status}">
           <div><div class="sc">${pct(sc)}</div><div class="meter"><span style="width:${Math.round(Math.max(0, sc) * 100)}%"></span></div></div>
           <div><div class="ph"><b>${esc(p.source)}</b><span>${ago(p.t)}</span><span class="badge ${p.status}">${p.status === "dup" ? "сховано" : "переслано"}</span></div>
-            <div class="ptext">${esc(p.text) || "<i>без тексту</i>"}</div></div>
+            ${ptext("d" + p.id, p.text)}</div>
           <div class="pacts">${p.status === "dup" ? `<button class="act" data-keep="${p.id}">Переслати</button>` : ""}${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Відкрити</a>` : ""}</div>
         </div>`; }).join("")}
     </div>`; }).join("");
@@ -730,6 +748,13 @@ async function rowAction(act, id) {
 
 function bind() {
   document.addEventListener("click", (e) => {
+    const more = e.target.closest("[data-more]");
+    if (more) {
+      const key = more.dataset.more, el = more.previousElementSibling;
+      if (openTexts.has(key)) openTexts.delete(key); else openTexts.add(key);
+      el.classList.toggle("open", openTexts.has(key)); fitMore();
+      return;
+    }
     const nav = e.target.closest(".nav");
     if (nav) {
       filter = nav.dataset.f; confirmDel = false; armedLeave = null; pickFor = null; topicTab = "posts";
@@ -767,6 +792,7 @@ function bind() {
   $("ddRec").addEventListener("change", () => setDedup({ recent_threshold: Number($("ddRec").value) }).then(() => toast("Схожість у межах 10 хвилин: " + $("ddRecV").textContent)));
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); $("q").focus(); $("q").select(); }
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("[data-more]")) { e.preventDefault(); e.target.click(); }
   });
   $("list").addEventListener("change", async (e) => {
     const sel = e.target.closest("select"); if (!sel) return;
