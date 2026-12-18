@@ -404,21 +404,29 @@ let geoFor = null, geoChips = null, openGeo = false, geoSel = null, geoPv = null
 const previews = {};
 // Long post texts are clamped to a few lines; "більше" opens the whole text, "менше" folds it back.
 const openTexts = new Set();
-const ptext = (key, text) => `<div class="ptext${openTexts.has(key) ? " open" : ""}" data-tk="${key}">${esc(text) || "<i>без тексту</i>"}</div><span class="more" data-more="${key}" role="button" tabindex="0" hidden></span>`;
+const ptext = (key, text) => {
+  const open = openTexts.has(key);
+  return `<div class="ptext${open ? " open" : ""}" data-tk="${key}">${esc(text) || "<i>без тексту</i>"}</div><span class="more" data-more="${key}" role="button" tabindex="0"${open ? "" : " hidden"}>${open ? "менше" : "більше"}</span>`;
+};
+// Shows "більше" under the clamped texts that don't fit. Each text is measured once, after
+// it appears: all heights are read first, then the links are shown, so layout runs once.
 function fitMore() {
-  document.querySelectorAll(".ptext[data-tk]").forEach((el) => {
-    const link = el.nextElementSibling;
-    if (!link || !link.matches(".more")) return;
-    const open = el.classList.contains("open");
-    link.hidden = !open && el.scrollHeight <= el.clientHeight + 1;
-    link.textContent = open ? "менше" : "більше";
+  // clientHeight is 0 while the list is hidden: those wait for the next call.
+  const fresh = [...$("pview").querySelectorAll(".ptext[data-tk]:not([data-fit])")].filter((el) => el.clientHeight);
+  const cut = fresh.map((el) => !el.classList.contains("open") && el.scrollHeight > el.clientHeight + 1);
+  fresh.forEach((el, i) => {
+    el.dataset.fit = "";
+    if (cut[i]) el.nextElementSibling.hidden = false;
   });
 }
 // Not requestAnimationFrame: WebKit pauses it while the app's window is hidden or on another Space.
 let fitTimer = 0;
 const fitSoon = () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitMore, 0); };
-new MutationObserver(fitSoon).observe(document.body, { childList: true, subtree: true });
-addEventListener("resize", fitSoon);
+new MutationObserver(fitSoon).observe($("pview"), { childList: true, subtree: true });
+addEventListener("resize", () => {  // the width changed: line breaks moved, measure again
+  $("pview").querySelectorAll(".ptext[data-fit]:not(.open)").forEach((el) => { delete el.dataset.fit; el.nextElementSibling.hidden = true; });
+  fitSoon();
+});
 document.addEventListener("visibilitychange", fitSoon);
 
 function postsKey() { return data?.topics.some((t) => String(t.id) === String(filter)) ? String(filter) : ""; }
@@ -757,7 +765,8 @@ function bind() {
     if (more) {
       const key = more.dataset.more, el = more.previousElementSibling;
       if (openTexts.has(key)) openTexts.delete(key); else openTexts.add(key);
-      el.classList.toggle("open", openTexts.has(key)); fitMore();
+      el.classList.toggle("open", openTexts.has(key));
+      more.textContent = openTexts.has(key) ? "менше" : "більше";
       return;
     }
     const nav = e.target.closest(".nav");
