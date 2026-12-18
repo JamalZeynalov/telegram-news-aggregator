@@ -105,6 +105,9 @@ def make_app(d: Deps, token: str) -> web.Application:
                 }
                 async for dlg in d.client.iter_dialogs()
                 if (dlg.is_channel or dlg.is_group or getattr(dlg.entity, "bot", False))
+                # a basic group upgraded to a supergroup stays behind as a dead copy
+                and not getattr(dlg.entity, "migrated_to", None)
+                and not getattr(dlg.entity, "deactivated", False)
                 and dlg.id not in own and getattr(dlg.entity, "username", None) != d.bot
             ]
             cache["at"] = time.time()
