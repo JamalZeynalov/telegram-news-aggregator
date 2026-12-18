@@ -50,13 +50,15 @@ DEFAULT_PLACES = [
      "харків, харьков, ізюм, изюм, куп'янськ, балакл, лозов, чугуїв, вовчанськ, барвінков, салтів"),
     ("Херсонщина", "block", "херсон, каховк"),
     ("Хмельниччина", "block", "хмельниц, хмельниччин, кам'янець, славут, шепетівк"),
-    ("Черкащина", "block", "черкас, умань, умані, сміла, смілі"),
-    ("Чернівеччина", "block", "чернівц, буковин"),
+    ("Черкащина", "block", "черкащин, черкас, умань, умані, сміла, смілі, корсун, золотонош, канів, канев, звенигородк, чигирин, шпол, тальн, жашків, христинівк, монастирищ"),
+    ("Чернівеччина", "block", "чернівеччин, чернівц, буковин"),
     ("Чернігівщина", "block",
      "чернігів, чернигов, ніжин, прилук, сновськ, корюківк, городн, козелец, олишівк, славутич"),
 ]
 DEFAULT_TOPIC = "Радар"  # the location filter starts switched on only here
 
+# A section header: a line that is just a name or two and a colon ("Черкащина:", "🔴 Сумщина:").
+_HEADER = re.compile(r"^[^a-zа-яіїєґ]*[a-zа-яіїєґ'-]+(?:[ \t]+[a-zа-яіїєґ'-]+){0,2}[ \t]*:[\s\W]*$")
 ORIGIN = {"з", "із", "зі", "від"}  # "з Київщини": where it comes from, not where it goes
 WORD = re.compile(r"[a-zа-яіїєґ'-]+")
 ENDINGS = sorted(["ами", "ями", "ого", "ому", "ою", "ею", "ям", "ом", "ем", "ах", "ях", "ої", "ій", "ий",
@@ -168,10 +170,26 @@ class Places:
         return self._table
 
     def find(self, text: str) -> list[tuple[int, str, str, str]]:
-        """(place id, name, kind, the word) for every place named in the text."""
+        """(place id, name, kind, the word) for every place named in the text.
+
+        Under a "Черкащина:" header (a region from the block list) the places that follow
+        belong to that region, so an allow name there is a namesake: "Корсунь-Шевченківський"
+        or "Богуслав" near Pavlohrad is not the Kyiv-region town. Such matches are skipped,
+        except a region itself ("Київщину"): regions have no namesakes.
+        """
+        out, foreign = [], False
+        for line in norm(text).splitlines():
+            found = self._find_line(line)
+            if _HEADER.match(line):  # a new section starts
+                foreign = any(k == "block" for _, _, k, _ in found)
+            elif foreign:
+                found = [f for f in found if f[2] != "allow" or f[1].lower().endswith("щина")]
+            out += found
+        return out
+
+    def _find_line(self, low: str) -> list[tuple[int, str, str, str]]:
         table = self._stems()
         multi = [r for r in table if " " in r[0]]
-        low = norm(text)
         out, prev = [], ""
         for m in WORD.finditer(low):
             w = m.group(0)
