@@ -205,14 +205,23 @@ class Dedup:
         if (sig.vector is None or len(sig.text) < MIN_TEXT) and sig.phash is None:
             return None
         rows = self.db.execute(
-            """SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash, ts
-               FROM posts WHERE topic_id=? AND source_id<>? AND ts>? AND status IN ('sent', 'similar')
+            """SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash, ts, source_id, text
+               FROM posts WHERE topic_id=? AND ts>? AND status IN ('sent', 'similar')
                ORDER BY ts DESC""",
-            (topic_id, source_id, time.time() - WINDOW),
+            (topic_id, time.time() - WINDOW),
         ).fetchall()
         now = time.time()
         best: Match | None = None
-        for pid, title, fchat, fmsg, note, vec, ph, ts in rows:
+        for pid, title, fchat, fmsg, note, vec, ph, ts, src, text in rows:
+            if src == source_id:
+                # A channel posting the same picture again (often after deleting the first one).
+                # Only with the same caption: many channels reuse one banner for different news.
+                if (sig.phash is not None and ph is not None and clean_text(text or "") == sig.text
+                        and hamming(sig.phash, ph & (2**64 - 1)) <= IMAGE_MAX_DISTANCE):
+                    score = 1 - hamming(sig.phash, ph & (2**64 - 1)) / 64
+                    if not best or score > best.score:
+                        best = Match(pid, "image", score, title, fchat, fmsg, note)
+                continue
             if sig.phash is not None and ph is not None:
                 dist = hamming(sig.phash, ph & (2**64 - 1))
                 if dist <= IMAGE_MAX_DISTANCE:
