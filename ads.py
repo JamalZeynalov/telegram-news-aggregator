@@ -20,6 +20,10 @@ MARKERS = re.compile(
     r"подпис\w+|переходи|розіграш|розыгрыш|кешбек|казино|букмекер|"
     r"заробі?т|заработ",
     re.I)
+# Words only ads use. A long post with links but none of these is news citing its sources.
+STRONG = re.compile(r"#реклам|#ad\b|#промо|\bреклама\b|на правах реклами|партнерськ|промокод|\berid\b|"
+                    r"розіграш|розыгрыш|казино|букмекер", re.I)
+LONG_POST = 800  # characters without spaces
 TG_LINK = re.compile(r"(?:https?://)?(?:t\.me|telegram\.me)/([^\s?#]+)", re.I)
 
 
@@ -68,19 +72,32 @@ class Features:
     targets: dict[str, int]          # promoted target -> characters of link text
     buttons: int
     referral: bool
+    anchors: dict[str, set[str]] = field(default_factory=dict)  # target -> texts the link sits on
+
+
+def _base(name: str) -> str:
+    return re.sub(r"_|bot$", "", name.lower().lstrip("@"))
+
+
+def is_own(name: str, own: str) -> bool:
+    """The channel's own account or its own bot: @huyovykharkivbot for @huyovy_kharkiv."""
+    a, b = _base(name), _base(own)
+    return bool(a and b) and (a == b or (len(min(a, b, key=len)) >= 5 and (a.startswith(b) or b.startswith(a))))
 
 
 def features(messages, own_username: str | None) -> Features:
     own = (own_username or "").lower()
     text = "\n".join(m.message or "" for m in messages)
     targets: dict[str, int] = {}
+    anchors: dict[str, set[str]] = {}
     buttons, referral = 0, False
     for m in messages:
         for ent, ent_text in (m.get_entities_text() or []):
             if isinstance(ent, MessageEntityMention):
                 name = ent_text.lstrip("@").lower()
-                if name != own:
+                if not is_own(name, own):
                     targets.setdefault("@" + name, 0)
+                    anchors.setdefault("@" + name, set()).add(_norm_line(ent_text))
                 continue
             url = ent.url if isinstance(ent, MessageEntityTextUrl) else ent_text if isinstance(ent, MessageEntityUrl) else None
             if not url:
@@ -88,14 +105,15 @@ def features(messages, own_username: str | None) -> Features:
             tg = _tg_target(url)
             if tg:
                 name, whole = tg
-                if whole and name != own:
+                if whole and not is_own(name, own):
                     key = name if name.startswith("+") else "@" + name
                     targets[key] = targets.get(key, 0) + (len(ent_text) if isinstance(ent, MessageEntityTextUrl) else 0)
+                    anchors.setdefault(key, set()).add(_norm_line(ent_text))
             elif re.search(r"[?&](ref|utm_campaign|aff|partner|promo)=", url, re.I):
                 referral = True
         for row in (m.buttons or []):
             buttons += sum(bool(getattr(b, "url", None)) for b in row)
-    return Features([l for l in text.splitlines() if l.strip()], targets, buttons, referral)
+    return Features([l for l in text.splitlines() if l.strip()], targets, buttons, referral, anchors)
 
 
 class Footers:
@@ -142,6 +160,16 @@ def check(f: Features, footer: tuple[set[str], set[str], bool] = (set(), set(), 
     body = [l for l in f.lines if _norm_line(l) not in foot_lines]
     text = "\n".join(body)
     promo = {t: n for t, n in f.targets.items() if t not in foot_targets and t not in allowed}
+    # News crediting its source in the last line: "Радіо Свобода. Підписуйтесь" with a link on it.
+    last = _norm_line(body[-1]) if body else ""
+    rest = "\n".join(body[:-1])
+    credit = (bool(promo) and len(body) > 1 and len(re.sub(r"\s+", "", rest)) >= 200 and len(last) <= 80
+              and not MARKERS.search(rest) and not re.search(r"канал|channel", rest, re.I)
+              and all(f.anchors.get(t) and all(a and a in last for a in f.anchors[t]) for t in promo))
+    if credit:
+        text = rest
+        v.add(0.3, "посилання на джерело " + ", ".join(sorted(promo)[:3]))
+        promo = {}
     if promo:
         v.targets = set(promo)
         invite = any(t.startswith("+") for t in promo)
@@ -159,4 +187,7 @@ def check(f: Features, footer: tuple[set[str], set[str], bool] = (set(), set(), 
         v.add(0.6, f"слово «{marker.group(0).lower()}»")
     if f.buttons and not foot_buttons:
         v.add(0.4, "кнопки з посиланнями")
+    if len(re.sub(r"\s+", "", text)) >= LONG_POST and not STRONG.search(text) and v.is_ad:
+        v.score = min(v.score, THRESHOLD - 0.1)
+        v.reasons.append("довгий пост без рекламних слів")
     return v

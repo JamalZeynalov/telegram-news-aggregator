@@ -52,6 +52,14 @@ _TAG = re.compile(r"[@#]\w+")
 _FOOTER = re.compile(r"підпис|подпис|subscribe|джерело|источник|наш канал|предложить новость|прислати новину", re.I)
 
 
+_WORD = re.compile(r"[a-zа-яіїєґ]{5,}")
+
+
+def word_stems(text: str | None) -> set[str]:
+    """First five letters of each word of five or more letters ("тривога", "тривоги" -> "триво")."""
+    return {w[:5] for w in _WORD.findall((text or "").lower())}
+
+
 def clean_text(text: str) -> str:
     """Drop links, @mentions, #tags and typical channel footers."""
     lines = [ln for ln in (text or "").splitlines() if not _FOOTER.search(ln)]
@@ -382,19 +390,28 @@ class Dedup:
 
     def _category_vectors(self) -> dict[int, tuple[str, float, np.ndarray | None, np.ndarray | None]]:
         rows = self.db.execute(
-            """SELECT c.id, c.name, c.threshold, e.polarity, e.vector
+            """SELECT c.id, c.name, c.threshold, e.polarity, e.vector, e.text
                FROM categories c JOIN examples e ON e.category_id = c.id""").fetchall()
         acc: dict[int, dict] = {}
-        for cid, name, thr, pol, vec in rows:
-            a = acc.setdefault(cid, {"name": name, "thr": thr, "block": [], "keep": []})
+        for cid, name, thr, pol, vec, text in rows:
+            a = acc.setdefault(cid, {"name": name, "thr": thr, "block": [], "keep": [], "words": []})
             a[pol].append(np.frombuffer(vec, dtype=np.float32))
+            if pol == "block":
+                a["words"].append(word_stems(text))
         return {cid: (a["name"], a["thr"],
-                      np.stack(a["block"]) if a["block"] else None,
+                      (np.stack(a["block"]), a["words"]) if a["block"] else None,
                       np.stack(a["keep"]) if a["keep"] else None) for cid, a in acc.items()}
 
     @staticmethod
-    def _score(vec: np.ndarray, block, keep) -> tuple[float, float]:
-        pos = float((block @ vec).max()) if block is not None else -1.0
+    def _score(vec: np.ndarray, block, keep, words: set[str]) -> tuple[float, float]:
+        """Best block and keep similarity. A block example counts only if the post shares a word
+        with it: the model rates any two short phrases as close ("Вайбовий вечірній Київ" vs
+        "Повітряна тривога в Києві"), a shared word keeps that from stopping posts."""
+        pos = -1.0
+        if block is not None:
+            mat, stems = block
+            sims = mat @ vec
+            pos = max((float(x) for x, st in zip(sims, stems) if st & words), default=-1.0)
         neg = float((keep @ vec).max()) if keep is not None else -1.0
         return pos, neg
 
@@ -417,7 +434,7 @@ class Dedup:
         for cid, (name, thr, block, keep) in self._category_vectors().items():
             if (cid, topic_id) in off:
                 continue
-            pos, neg = self._score(sig.vector, block, keep)
+            pos, neg = self._score(sig.vector, block, keep, word_stems(raw_text))
             if pos >= thr and pos > neg and (best is None or pos > best[1]):
                 best = (f"категорія «{name}» ({pos:.0%})", pos, cid)
         if best:
@@ -439,7 +456,7 @@ class Dedup:
                 "ORDER BY ts DESC LIMIT ?", (limit,)):
             if tid in off:
                 continue
-            pos, neg = self._score(np.frombuffer(vec, dtype=np.float32), block, keep)
+            pos, neg = self._score(np.frombuffer(vec, dtype=np.float32), block, keep, word_stems(text))
             if pos >= thr - 0.1:  # show near-misses too, so you can see where the line is
                 out.append({"id": pid, "source": src, "text": (text or "")[:200],
                             "score": round(pos, 3), "stopped": pos >= thr and pos > neg,
