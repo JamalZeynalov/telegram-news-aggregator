@@ -78,7 +78,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .stt th{font-weight:500;color:var(--mute);font-size:12px;text-align:right;padding:4px 8px}
 .stt td{text-align:right;padding:7px 8px;border-top:1px solid var(--line)}
 .stt th:first-child,.stt td:first-child{text-align:left;padding-left:0}
-.stt td:first-child{width:42%}.stt tr.main td:first-child,.stt td.nw{white-space:nowrap}
+.stt tr.main td:first-child,.stt td.nw{white-space:nowrap}
 .stt td.big{font:700 18px "Red Hat Display",sans-serif}
 .stt .u{font-size:12px;margin-left:4px}
 .stt tr.main td{font-weight:600}
@@ -689,7 +689,7 @@ function renderStats(v) {
       <div class="stile"><b>${num(b.dups.similar)}</b><span>схожих пройшло з позначкою</span></div>
       <div class="stile"><b>${num(b.dups.replaced)}</b><span>копій замінено версією з фото чи відео</span></div></div></div>
     <div class="stc"><h3>Джерела, з яких найбільше відсіяно</h3>
-      ${b.sources.length ? `<table class="stt"><tr><th>Канал</th><th>Постів</th><th>Відфільтровано</th><th>Дублікати</th><th>Відсіяно</th></tr>
+      ${b.sources.length ? `<table class="stt"><tr><th>Канал</th><th>Постів</th><th>Фільтр</th><th>Дублі</th><th>Відсіяно</th></tr>
       ${b.sources.map((s) => `<tr><td>${esc(s.title)}</td><td>${num(s.total)}</td><td>${num(s.filtered)}</td><td>${num(s.dup)}</td><td>${pctOf(s.filtered + s.dup, s.total)}</td></tr>`).join("")}</table>` : `<p class="note">Нічого не відсіяно.</p>`}</div>
     <div class="stc"><h3>По днях</h3>
       <div class="slegend">${["sent", "filtered", "dup"].map((k) => `<span><i style="background:${SCOL[k]}"></i>${label[k]}</span>`).join("")}</div>
