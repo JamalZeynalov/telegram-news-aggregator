@@ -23,7 +23,7 @@ from telethon.errors import ChatForwardsRestrictedError, FloodWaitError
 from telethon.tl.functions.account import UpdateNotifySettingsRequest
 from telethon.tl.functions.channels import CreateChannelRequest, EditAdminRequest
 from telethon.tl.types import (
-    Channel, ChatAdminRights, InputNotifyPeer, InputPeerNotifySettings, PeerChannel,
+    Channel, ChatAdminRights, InputNotifyPeer, InputPeerNotifySettings, MessageMediaWebPage, PeerChannel,
 )
 
 import ads
@@ -202,6 +202,9 @@ async def deliver(topic: Topic, chat, messages) -> None:
                        ad_targets=",".join(sorted(ad.targets)) if ad else None)
     except Exception:
         log.exception("could not store the post")
+    m0 = messages[0]
+    if fwd_id and len(messages) == 1 and (not m0.media or isinstance(m0.media, MessageMediaWebPage)):
+        bare[(chat.id, m0.id)] = (time.time(), new_id, topic.chat_id, fwd_id)
     if repost and fwd_id:
         try:
             await unforward(repost)
@@ -239,6 +242,36 @@ async def on_album(event):
     topic = store.route(event.chat_id)
     if topic:
         await deliver(topic, await event.get_chat(), event.messages)
+
+
+# Posts forwarded without media, for a few minutes: some channels post the text first and
+# attach the picture or video by editing it seconds later.
+bare: dict[tuple[int, int], tuple[float, int | None, int, int]] = {}
+MEDIA_EDIT_WINDOW = 10 * 60
+
+
+@client.on(events.MessageEdited(func=is_source_post))
+async def on_edit(event):
+    now = time.time()
+    for k in [k for k, v in bare.items() if now - v[0] > MEDIA_EDIT_WINDOW]:
+        del bare[k]
+    msg = event.message
+    key = (event.chat_id, msg.id)
+    if key not in bare or not msg.media or isinstance(msg.media, MessageMediaWebPage):
+        return
+    _, post_id, fwd_chat, old_fwd = bare.pop(key)
+    topic = store.route(event.chat_id)
+    if not topic:
+        return
+    chat = await event.get_chat()
+    try:
+        fwd = await forward(topic, chat, [msg])
+        await unforward({"fwd_chat": fwd_chat, "fwd_msg": old_fwd, "src_msgs": str(msg.id)})
+        if post_id:
+            dedup.set_forwarded(post_id, fwd)
+        log.info("%s #%s got media by an edit: replaced the copy in %s", utils.get_display_name(chat), msg.id, topic.name)
+    except Exception:
+        log.exception("could not replace the post that got media by an edit")
 
 
 @client.on(events.NewMessage(incoming=True, func=lambda e: e.chat_id in muted))

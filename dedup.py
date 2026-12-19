@@ -511,6 +511,11 @@ class Dedup:
                            filter_cat=?, fwd_msg=0 WHERE id=?""", (category_id, post_id))
         self.db.commit()
 
+    def set_forwarded(self, post_id: int, fwd_msg: int) -> None:
+        """The group copy was replaced (the source edited media into the post)."""
+        self.db.execute("UPDATE posts SET fwd_msg=? WHERE id=?", (fwd_msg, post_id))
+        self.db.commit()
+
     def mark_sent(self, post_id: int, fwd_msg: int) -> None:
         self.db.execute("UPDATE posts SET status='sent', reason='переслано вручну', fwd_msg=? WHERE id=?",
                         (fwd_msg, post_id))
