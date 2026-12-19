@@ -69,6 +69,35 @@ h2{font:800 28px/1.05 "Red Hat Display",sans-serif;margin:0}
 select{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:0 10px;min-height:36px;font-size:14px;width:100%}
 select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .empty{color:var(--mute);padding:30px 10px}
+#statsBtn.sel{background:var(--ink);color:var(--bg)}
+.stc{background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:12px;max-width:860px}
+.stc h3{font:700 18px "Red Hat Display",sans-serif;margin:0 0 10px}
+.stc .chips{flex-wrap:wrap}.stc .chip{flex:none;white-space:nowrap}
+.stc .chip:not(.sel){background:var(--bg);color:var(--mute);box-shadow:inset 0 0 0 1px var(--line)}
+.stt{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.stt th{font-weight:500;color:var(--mute);font-size:12px;text-align:right;padding:4px 8px}
+.stt td{text-align:right;padding:7px 8px;border-top:1px solid var(--line)}
+.stt th:first-child,.stt td:first-child{text-align:left;padding-left:0}
+.stt td.big{font:700 18px "Red Hat Display",sans-serif}
+.stt .u{font-size:12px;margin-left:4px}
+.stt tr.main td{font-weight:600}
+.sgrp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin:10px 0 4px;font-size:14px}
+.sgrp .gh{font-weight:600}.sgrp .gn{font-weight:600;text-align:right}
+.sgrp .it{color:var(--mute);padding-left:14px}.sgrp .in{color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+.stiles{display:flex;gap:10px;flex-wrap:wrap}
+.stile{flex:1 1 160px;background:var(--bg);border-radius:12px;padding:10px 12px}
+.stile b{display:block;font:800 26px/1.1 "Red Hat Display",sans-serif}
+.stile span{color:var(--mute);font-size:13px}
+.schart{display:flex;align-items:flex-end;gap:10px;height:180px;margin:14px 0 6px;border-bottom:1px solid var(--line)}
+.scol{position:relative;flex:1;height:100%;display:flex;flex-direction:column-reverse;gap:2px;cursor:default}
+.scol:hover{background:#ffffff08}
+.scol i{display:block;width:100%;max-width:44px;margin:0 auto;flex:none}
+.scol i:last-child{border-radius:4px 4px 0 0}
+.scol .tip{display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);z-index:2;background:var(--ink);color:var(--bg);border-radius:8px;padding:6px 10px;font-size:12px;white-space:nowrap;line-height:1.5}
+.scol:hover .tip,.scol:focus .tip{display:block}
+.sdays{display:flex;gap:10px;font-size:12px;color:var(--mute)}.sdays span{flex:1;text-align:center}
+.slegend{display:flex;gap:14px;font-size:13px;color:var(--mute);flex-wrap:wrap}
+.slegend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .feed h3{font:700 16px "Red Hat Display",sans-serif;margin:0 0 10px}
 .ev{padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
 .ev b{font-weight:600}
@@ -177,6 +206,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
   <h1>Агрегатор</h1>
   <div class="status" id="status"><span class="dot"></span><span id="statusText">Підключення…</span></div>
   <div class="grow"></div>
+  <button id="statsBtn" title="Статистика фільтрів за тиждень">Статистика</button>
   <button id="refresh" title="Оновити список каналів">Оновити</button>
 </header>
 <div class="gate" id="gate"><div><div class="spin" id="spin"></div><p class="step" id="gateStep">Відкриваю…</p><p id="gateText"></p><button class="primary" id="gateBtn" hidden></button></div></div>
@@ -330,6 +360,7 @@ function render() {
   $("topics").innerHTML = data.topics.map((t) =>
     `<button class="nav" data-f="${t.id}">${tphotos[t.id] ? `<span class="sw img" style="background-image:url('${tphotos[t.id]}')"></span>` : `<span class="sw" style="background:${topicColor(t.id)}"></span>`}${esc(t.name)}<span class="n">${t.count}</span></button>`).join("");
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("sel", b.dataset.f === String(filter)));
+  $("statsBtn").classList.toggle("sel", filter === "stats");
 
   const topic = data.topics.find((t) => String(t.id) === String(filter));
   $("viewTitle").textContent = topic ? topic.name : ({free: "Нерозподілені", hidden: "Приховані", muted: "Заглушені"})[filter] || "Усі джерела";
@@ -350,10 +381,11 @@ function render() {
     .sort((a, b) => a.title.localeCompare(b.title, "uk"));
   $("viewCount").textContent = rows.length + " " + (rows.length === 1 ? "джерело" : "джерел");
   const isTopic = Boolean(topic);
-  const special = filter === "posts" || filter === "filters" || (isTopic && topicTab !== "sources");
+  const special = filter === "posts" || filter === "filters" || filter === "stats" || (isTopic && topicTab !== "sources");
   $("ttabs").hidden = !isTopic;
   document.querySelectorAll("#ttabs .chip").forEach((c) => c.classList.toggle("sel", c.dataset.tt === topicTab));
   $("kinds").hidden = special; $("list").hidden = special; $("pview").hidden = !special;
+  $("q").hidden = filter === "stats";
   $("q").placeholder = special ? "Пошук у тексті постів  (⌘F)" : "Пошук за назвою або @username  (⌘F)";
   if (pdata) $("nFilters").textContent = (pdata.categories.length + pdata.keywords.length) || "";
 
@@ -598,9 +630,75 @@ function renderDups(v, q) {
     </div>`; }).join("");
 }
 
+// ---------- Statistics: the week's posts, all topics together ----------
+let sdata = null, sscope = "all";
+const SCOL = { sent: "#22b0b8", filtered: "#e8452c", dup: "#7d8ff0" };  // validated on the dark panel
+const GROUPS = { geo: "Локації", cat: "Категорії", ads: "Реклама за посиланнями", kw: "Ключові слова", manual: "Прибрано вручну", other: "Інше" };
+async function loadStats() {
+  try { sdata = await api("/stats?tz=" + new Date().getTimezoneOffset()); if (!sdata.scopes[sscope]) sscope = "all"; render(); }
+  catch (e) { toast("Не вдалося порахувати статистику: " + e.message); }
+}
+const pctOf = (n, total) => total ? Math.round(n / total * 100) + "%" : "0%";
+const num = (n) => n.toLocaleString("uk-UA");
+function renderStats(v) {
+  $("viewTitle").textContent = "Статистика";
+  if (!sdata) { $("viewCount").textContent = ""; v.innerHTML = `<div class="empty">Рахую…</div>`; return; }
+  const weekAgo = Date.now() / 1000 - 7 * 86400;
+  const since = new Date(sdata.since * 1000).toLocaleDateString("uk-UA", { day: "numeric", month: "long" });
+  $("viewCount").textContent = sdata.since > weekAgo + 3600 ? `з ${since}` : "за 7 днів";
+  const apart = data.topics.find((t) => t.id === sdata.apart);
+  const scopeName = { all: "Усі теми", rest: apart ? `Без «${apart.name}»` : "", apart: apart ? `«${apart.name}»` : "" };
+  const sc = sdata.scopes;
+  const row = (key, cls = "") => { const b = sc[key]; return `<tr class="${cls}"><td>${esc(scopeName[key])}</td><td class="big">${num(b.total)}</td>
+    <td>${num(b.sent)}<span class="u">${pctOf(b.sent, b.total)}</span></td><td>${num(b.filtered)}<span class="u">${pctOf(b.filtered, b.total)}</span></td>
+    <td>${num(b.dup)}<span class="u">${pctOf(b.dup, b.total)}</span></td></tr>`; };
+  const b = sc[sscope];
+
+  const groups = Object.entries(b.reasons).map(([g, items]) => [g, items, items.reduce((a, x) => a + x.n, 0)]).sort((x, y) => y[2] - x[2]);
+  const reasons = groups.length ? groups.map(([g, items, n]) => {
+    const one = items.length === 1 && (g === "ads" || g === "manual");
+    const top = one ? [] : items.slice(0, 5), rest = one ? [] : items.slice(5);
+    return `<div class="sgrp"><span class="gh">${GROUPS[g] || g}</span><span class="gn">${num(n)} <span class="u">${pctOf(n, b.filtered)}</span></span>
+      ${top.map((x) => `<span class="it">${esc(x.label)}</span><span class="in">${num(x.n)}</span>`).join("")}
+      ${rest.length ? `<span class="it">ще ${rest.length}: ${esc(rest.map((x) => `${x.label} ${x.n}`).join(", "))}</span><span class="in">${num(rest.reduce((a, x) => a + x.n, 0))}</span>` : ""}</div>`;
+  }).join("") : `<p class="note">Нічого не відфільтровано.</p>`;
+
+  const max = Math.max(1, ...b.days.map((d) => d.sent + d.filtered + d.dup));
+  const label = { sent: "Пройшло", filtered: "Відфільтровано", dup: "Дублікати" };
+  const cols = b.days.map((d) => {
+    const day = new Date(d.day * 1000).toLocaleDateString("uk-UA", { weekday: "short", day: "numeric" });
+    const segs = ["sent", "filtered", "dup"].filter((k) => d[k]).map((k) => `<i style="height:${d[k] / max * 100}%;background:${SCOL[k]}"></i>`).join("");
+    return `<div class="scol" tabindex="0" aria-label="${esc(day)}: пройшло ${d.sent}, відфільтровано ${d.filtered}, дублікати ${d.dup}">${segs}
+      <span class="tip"><b>${esc(day)}</b><br>${["sent", "filtered", "dup"].map((k) => `${label[k]}: ${num(d[k])}`).join("<br>")}</span></div>`;
+  }).join("");
+  const days = b.days.map((d) => `<span>${esc(new Date(d.day * 1000).toLocaleDateString("uk-UA", { weekday: "short", day: "numeric" }))}</span>`).join("");
+
+  v.innerHTML = `<p class="note">Пости за останні 7 днів з усіх тем. Старші база не зберігає.</p>
+    <div class="stc"><h3>Головне</h3>
+      <table class="stt"><tr><th></th><th>Постів</th><th>Пройшло</th><th>Відфільтровано</th><th>Дублікати</th></tr>
+      ${row("all", "main")}${apart ? row("rest") + row("apart") : ""}</table>
+      <div class="sub">Окремо рахувати тему</div>
+      <div class="chips">${data.topics.map((t) => `<button class="chip${t.id === sdata.apart ? " sel" : ""}" data-sapart="${t.id}">${esc(t.name)}</button>`).join("")}</div>
+    </div>
+    ${apart ? `<div class="chips" style="margin:4px 0 12px">${["all", "rest", "apart"].map((k) => `<button class="chip${k === sscope ? " sel" : ""}" data-sscope="${k}">${esc(scopeName[k])}</button>`).join("")}</div>` : ""}
+    <div class="stc"><h3>Чому відфільтровано · ${num(b.filtered)}</h3>${reasons}
+      ${b.released ? `<p class="note" style="margin:10px 0 0">Вручну випущено після фільтра: ${num(b.released)}. Це помилки фільтрів.</p>` : ""}</div>
+    <div class="stc"><h3>Дублікати</h3><div class="stiles">
+      <div class="stile"><b>${num(b.dups.hidden)}</b><span>повторів сховано${b.dups.cross ? `, з них ${num(b.dups.cross)} з інших тем` : ""}</span></div>
+      <div class="stile"><b>${num(b.dups.similar)}</b><span>схожих пройшло з позначкою</span></div>
+      <div class="stile"><b>${num(b.dups.replaced)}</b><span>копій замінено версією з фото чи відео</span></div></div></div>
+    <div class="stc"><h3>Джерела, з яких найбільше відсіяно</h3>
+      ${b.sources.length ? `<table class="stt"><tr><th>Канал</th><th>Постів</th><th>Відфільтровано</th><th>Дублікати</th><th>Відсіяно</th></tr>
+      ${b.sources.map((s) => `<tr><td>${esc(s.title)}</td><td>${num(s.total)}</td><td>${num(s.filtered)}</td><td>${num(s.dup)}</td><td>${pctOf(s.filtered + s.dup, s.total)}</td></tr>`).join("")}</table>` : `<p class="note">Нічого не відсіяно.</p>`}</div>
+    <div class="stc"><h3>По днях</h3>
+      <div class="slegend">${["sent", "filtered", "dup"].map((k) => `<span><i style="background:${SCOL[k]}"></i>${label[k]}</span>`).join("")}</div>
+      <div class="schart">${cols}</div><div class="sdays">${days}</div></div>`;
+}
+
 function renderSpecial(q, topic) {
   const v = $("pview");
   if (v.contains(document.activeElement) && document.activeElement.matches("input[type=text]")) return; // don't wipe what you're typing
+  if (filter === "stats") return renderStats(v);
   const title = filter === "filters" ? "Фільтри" : topic ? topic.name : "Останні пости";
   $("viewTitle").textContent = title;
   if (!pdata || (filter !== "filters" && pdata.key !== postsKey())) { $("viewCount").textContent = ""; v.innerHTML = `<div class="empty">Завантажую…</div>`; return; }
@@ -640,6 +738,15 @@ const stopMsg = (r) => (r.removed ? "Прибрано з групи. " : "Дод
 async function onSpecialClick(e) {
   const t = (sel) => e.target.closest(sel);
   let b;
+  if ((b = t("[data-sscope]"))) { sscope = b.dataset.sscope; render(); return; }
+  if ((b = t("[data-sapart]"))) {
+    const id = Number(b.dataset.sapart), on = id !== sdata.apart;
+    try {
+      await api("/stats", { apart: on ? id : null }); if (!on) sscope = "all";
+      toast(on ? `Тему «${b.textContent}» видно окремо` : "Теми рахуються разом"); await loadStats();
+    } catch (err) { toast("Не вдалося: " + err.message); }
+    return;
+  }
   const placeMsg = (r) => `Зараз локації зупинили б ${r.would_stop} з постів за тиждень`;
   if ((b = t("[data-geo]"))) {
     const id = Number(b.dataset.geo);
@@ -853,6 +960,10 @@ function bind() {
     filter = "all"; toast("Тему видалено, група в Telegram лишилась"); await load();
   });
   $("refresh").addEventListener("click", () => load(true).then(() => toast("Список оновлено")));
+  $("statsBtn").addEventListener("click", () => {
+    filter = "stats"; confirmDel = false; armedLeave = null; pickFor = null; sdata = null;
+    render(); loadStats();
+  });
 }
 
 async function start() {
@@ -865,7 +976,7 @@ async function start() {
   loading("Завантажую канали…", "Читаю список твоїх каналів і груп.");
   for (let i = 0; i < 6 && !(await load(true)); i++) await new Promise((r) => setTimeout(r, 2000));
   if (!data) { gate("Агрегатор запущено, але він не відповідає. Спробуй ще раз за хвилину.", "Спробувати ще", start); setStatus(false, "Не відповідає"); return; }
-  clearInterval(timer); timer = setInterval(() => { load(); if (!$("pview").hidden && filter !== "filters" && pickFor == null && geoFor == null) loadPosts(); }, 10000);
+  clearInterval(timer); timer = setInterval(() => { load(); if (!$("pview").hidden && filter !== "filters" && filter !== "stats" && pickFor == null && geoFor == null) loadPosts(); }, 10000);
 }
 
 async function boot() {

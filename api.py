@@ -25,6 +25,7 @@ POST /places/update    {"id", "name"?, "kind"?, "stems"?}    POST /places/delete
 POST /places/topic     {"topic_id", "on"}    GET /places/preview   what the location filter stops
 GET  /topics/photo?id=  {"photo": data URL | null}   the group's current picture
 POST /topics/photo     {"id", "image": data URL}   set the group's picture
+GET  /stats?tz=        the week's numbers (tz: JS getTimezoneOffset)   POST /stats {"apart": topic_id | null}
 """
 
 import asyncio
@@ -48,6 +49,7 @@ from telethon.tl.functions.channels import EditPhotoRequest, JoinChannelRequest
 from telethon.tl.types import Channel, InputChatUploadedPhoto, MessageActionChatEditPhoto
 
 import dedup
+import stats
 from storage import Storage
 
 log = logging.getLogger("api")
@@ -458,6 +460,21 @@ def make_app(d: Deps, token: str) -> web.Application:
                           "dup": counts.get("dup", 0) + counts.get("similar", 0),
                           "filtered": counts.get("filtered", 0)}}
 
+    def stats_apart() -> int | None:
+        value = d.store.get_setting("stats_apart") or ""
+        topic = int(value) if value.isdigit() else None
+        return topic if topic in {t.id for t, _ in d.store.topics()} else None
+
+    async def week_stats(request):
+        tz = int(request.query.get("tz", 0)) if re.fullmatch(r"-?\d{1,4}", request.query.get("tz", "0")) else 0
+        return web.json_response(stats.week(d.dedup.db, stats_apart(), tz))
+
+    async def set_stats(request):
+        body = await request.json()
+        apart = body.get("apart")
+        d.store.set_setting("stats_apart", "" if apart is None else str(int(apart)))
+        return web.json_response({"apart": stats_apart()})
+
     async def logs(request):
         n = min(500, int(request.query.get("lines", 50)))
         path = os.path.join(HERE, "aggregator.log")
@@ -473,6 +490,8 @@ def make_app(d: Deps, token: str) -> web.Application:
         web.get("/", page),
         web.get("/health", health),
         web.get("/logs", logs),
+        web.get("/stats", week_stats),
+        web.post("/stats", set_stats),
         web.post("/restart", restart),
         web.get("/state", state),
         web.post("/route", route),
