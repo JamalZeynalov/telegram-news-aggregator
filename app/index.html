@@ -116,6 +116,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--bg);border-radius:10px;padding:3px}
 .seg button{min-height:30px;font-size:13px;background:none;padding:0}
 .seg button.sel{background:var(--blue);font-weight:600}
+.seg.lang{grid-template-columns:repeat(2,44px)}
 .thr{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--mute)}
 .thr input{flex:1;accent-color:var(--teal)}
 .sl{margin-top:14px}
@@ -207,6 +208,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
   <h1>Агрегатор</h1>
   <div class="status" id="status"><span class="dot"></span><span id="statusText">Підключення…</span></div>
   <div class="grow"></div>
+  <div class="seg lang" id="lang" role="radiogroup" aria-label="Мова"><button data-lang="uk" role="radio">UA</button><button data-lang="en" role="radio">EN</button></div>
   <button id="statsBtn" title="Статистика фільтрів за тиждень">Статистика</button>
   <button id="refresh" title="Оновити список каналів">Оновити</button>
 </header>
@@ -250,6 +252,271 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
   </div>
 </main>
 <div class="toast" id="toast" role="status"></div>
+<script>
+// English for the admin. The page is written in Ukrainian; with EN on, every text node and the
+// placeholder/title/aria-label attributes go through tr(): an exact phrase, then a pattern, then
+// sentence by sentence. Post texts (.ptext) and channel titles (.t) stay as they are.
+window.i18n = (() => {
+  const CYR = /[А-ЯЄІЇҐа-яєіїґ]/;
+  const NAMES = {
+    "Fun News": "Fun News", "IT Новини": "IT News", "Крипто": "Crypto", "Меми": "Memes", "Новини": "News",
+    "Радар": "Radar", "Хтось Прикольний": "Someone Cool",
+    "Збори": "Fundraising", "Зниклі люди": "Missing people", "Не Київ": "Not Kyiv", "Реклама": "Ads", "Тривоги": "Alerts",
+    "Київ": "Kyiv", "Київщина": "Kyiv region", "Міста Київщини": "Kyiv region towns", "Райони Києва": "Kyiv districts",
+    "Волинь": "Volyn", "Вінниччина": "Vinnytsia region", "Десну": "Desna", "Дніпропетровщина": "Dnipropetrovsk region",
+    "Донеччина": "Donetsk region", "Житомирщина": "Zhytomyr region", "Закарпаття": "Zakarpattia", "Запоріжжя": "Zaporizhzhia",
+    "Кіровоградщина": "Kirovohrad region", "Луганщина": "Luhansk region", "Львівщина": "Lviv region",
+    "Миколаївщина": "Mykolaiv region", "Одещина": "Odesa region", "Полтавщина": "Poltava region", "Рівненщина": "Rivne region",
+    "Сумщина": "Sumy region", "Тернопільщина": "Ternopil region", "Франківщина": "Ivano-Frankivsk region",
+    "Харківщина": "Kharkiv region", "Херсонщина": "Kherson region", "Хмельниччина": "Khmelnytskyi region",
+    "Черкащина": "Cherkasy region", "Чернівеччина": "Chernivtsi region", "Чернігівщина": "Chernihiv region",
+  };
+  const name = (s) => NAMES[s] || s;
+  const T = {
+    "Агрегатор новин": "News aggregator", "Мова": "Language", "Агрегатор": "Aggregator", "Підключення…": "Connecting…",
+    "Статистика": "Statistics", "Статистика фільтрів за тиждень": "Filter statistics for the week",
+    "Оновити": "Refresh", "Оновити список каналів": "Refresh the channel list", "Відкриваю…": "Opening…",
+    "Останні пости": "Recent posts", "Фільтри": "Filters", "Джерела": "Sources", "Усі джерела": "All sources",
+    "Нерозподілені": "Unassigned", "Заглушені": "Muted", "Приховані": "Hidden", "Теми": "Topics",
+    "Нова тема": "New topic", "Назва нової теми": "New topic name", "Створити тему": "Create topic",
+    "Змінити картинку групи": "Change the group picture", "Змінити картинку групи: обери файл": "Change the group picture: pick a file",
+    "Пошук за назвою або @username  (⌘F)": "Search by name or @username  (⌘F)", "Пошук": "Search",
+    "Пошук у тексті постів  (⌘F)": "Search post text  (⌘F)",
+    "Усі": "All", "Канали": "Channels", "Групи": "Groups", "Боти": "Bots", "Пости": "Posts",
+    "Дублікати": "Duplicates", "Режим дублікатів": "Duplicate mode", "Вимк": "Off", "Тест": "Test", "Увімк": "On",
+    "Схожість": "Similarity", "Схожість у межах 10 хвилин": "Similarity within 10 minutes",
+    "Шукати повтори між темами. Вимкнена тема порівнюється лише сама з собою.": "Look for repeats across topics. A topic switched off is compared only with itself.",
+    "Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий": "Channels retell the same story in their own words within minutes, so posts close in time get a lower threshold",
+    "Останні пересилання": "Latest forwards", "Видалити тему": "Delete topic", "Точно видалити? Натисни ще раз": "Delete for sure? Click again",
+    "Чекаю на агрегатор…": "Waiting for the aggregator…", "Він перезапускається або сервер недоступний.": "It is restarting or the server is unreachable.",
+    "Агрегатор не відповідає": "The aggregator is not responding", "— не в агрегаторі —": "— not in the aggregator —",
+    "К": "C", "Г": "G", "Б": "B", "Канал": "Channel", "Група": "Group", "Бот": "Bot",
+    "приватний канал": "private channel", "група": "group", "бот": "bot",
+    "🔕 читається автоматично": "🔕 read automatically", "Розглушити": "Unmute", "Показати в списках": "Show in lists",
+    "В архів, без звуку, усе одразу прочитане": "Archive, silence, mark everything read", "Заглушити": "Mute",
+    "Показати": "Show", "Приховати": "Hide", "Точно вийти?": "Leave for sure?", "Покинути": "Leave",
+    "Нічого не знайдено.": "Nothing found.", "Поки тихо. Нові пости з’являться тут.": "Quiet so far. New posts will show up here.",
+    "Картинку групи змінено": "Group picture changed", "без тексту": "no text", "менше": "less", "більше": "more",
+    "✅ Це важливе, переслати": "✅ This matters, forward it", "🚫 Таке не пересилати · категорія": "🚫 Don't forward this · category",
+    "📍 Не пересилати · локація": "📍 Don't forward · location", "Додати як приклад у категорію:": "Add as an example to a category:",
+    "Нова категорія, напр. «Тривоги»": "New category, e.g. «Alerts»", "Нова категорія": "New category",
+    "Створити": "Create", "Скасувати": "Cancel", "Відкрити в Telegram": "Open in Telegram", "Шукаю назви…": "Looking for names…",
+    "Не пересилати пости про:": "Don't forward posts about:", "Вже в «Не пересилати»": "Already in «Don't forward»",
+    "У «Завжди пропускати»": "In «Always let through»", "назв не знайшов": "no names found",
+    "Інша назва, напр. «Малокатеринівка»": "Another name, e.g. «Malokaterynivka»", "Назва місця": "Place name", "Додати": "Add",
+    "порожньо": "empty", "Назва": "Name", "Основи слів": "Word stems", "Основи слів через кому": "Word stems, comma separated",
+    "Через кому. Слово в пості має починатися з основи: «харків» знайде Харківщину, а Харкові й Харковом теж (і→о додається само).": "Comma separated. A word in the post must start with a stem: «харків» finds Харківщину, and Харкові and Харковом too (і→о is added automatically).",
+    "Зберегти": "Save", "Перенести в «Завжди пропускати»": "Move to «Always let through»", "Перенести в «Не пересилати»": "Move to «Don't forward»",
+    "Точно видалити?": "Delete for sure?", "Видалити": "Delete", "Закрити": "Close", "📍 Локації": "📍 Locations",
+    "Згорнути": "Collapse", "Налаштувати": "Configure", "Діє в темах:": "Active in topics:",
+    "Без ШІ: шукає назви міст і областей. Пост не пересилається, якщо в ньому є місце зі списку «Не пересилати» і немає жодного зі списку «Завжди пропускати». «з Київщини» (звідки летить) не рахується. Нові села й міста найпростіше додавати кнопкою «📍» на пості.": "No AI: looks for names of cities and regions. A post is not forwarded if it mentions a place from «Don't forward» and none from «Always let through». «from Kyiv region» (where something flies from) doesn't count. New villages and towns are easiest to add with the «📍» button on a post.",
+    "✅ Завжди пропускати": "✅ Always let through", "🚫 Не пересилати": "🚫 Don't forward",
+    "Нове місце, напр. «Кременчук»": "New place, e.g. «Kremenchuk»", "Нове місце": "New place",
+    "Не пересилати": "Don't forward", "Завжди пропускати": "Always let through",
+    "Що вона зробила б з постами за тиждень (червоне зупинить, сіре пропустить):": "What it would do with this week's posts (red stops, grey passes):",
+    "Рахую…": "Counting…", "Серед останніх постів назв зі списку немає.": "No listed names among recent posts.",
+    "Натисни, щоб вимкнути в цій темі": "Click to switch off in this topic", "Натисни, щоб увімкнути в цій темі": "Click to switch on in this topic",
+    "Поріг схожості": "Similarity threshold",
+    "Приклади. Чим більше різних прикладів, тим точніше. «Пересилати» вчить категорію, що схоже, але важливе, треба пропускати.": "Examples. The more varied, the more accurate. «Forward» teaches the category to let through posts that look similar but matter.",
+    "пересилати": "forward", "не пересилати": "don't forward", "Прибрати приклад": "Remove the example",
+    "Текст або посилання t.me/… ще одного прикладу": "Text or t.me/… link of another example", "Новий приклад": "New example",
+    "Не пересилати таке": "Don't forward this kind", "Пересилати таке": "Forward this kind",
+    "Що вона зупинила б серед постів за тиждень (червоне зупинить, сіре пропустить):": "What it would stop among this week's posts (red stops, grey passes):",
+    "Нічого схожого серед останніх постів.": "Nothing similar among recent posts.", "📢 Реклама": "📢 Ads", "вимкнено": "off",
+    "Вимкнути": "Turn off", "Увімкнути": "Turn on",
+    "Без ШІ: дивиться, куди ведуть посилання. Новини посилаються на конкретний пост чи статтю, а реклама кличе в чужий канал чи бота («t.me/канал», «@канал», запрошення), має мало тексту навколо посилання, слова на кшталт «розіграш», «промокод», «підписуйся» або кнопки. Підпис самого каналу (його «Підписатися» в кожному пості) не рахується.": "No AI: looks at where links lead. News links to a specific post or article, while ads call you to someone else's channel or bot («t.me/channel», «@channel», invites), have little text around the link, words like «giveaway», «promo code», «subscribe», or buttons. The channel's own signature (its «Subscribe» in every post) doesn't count.",
+    "Не реклама: ці канали й посилання завжди пропускаються. Сюди потрапляє все, на чому ти натиснув «✅ Це важливе».": "Not ads: these channels and links always pass. Everything you marked «✅ This matters» lands here.",
+    "не реклама": "not an ad", "Прибрати виняток": "Remove the exception", "Поки порожньо.": "Empty so far.",
+    "@канал, якому можна згадувати інших": "@channel allowed to mention others", "Новий виняток": "New exception",
+    "новин повторювались": "stories repeated", "повторів знайдено": "repeats found", "сховано": "hidden",
+    "Дублікатів за тиждень не знайдено.": "No duplicates this week.", "Оригінал": "Original", "Відкрити": "Open",
+    "Оригінал старший за тиждень": "The original is older than a week", "переслано": "forwarded", "Переслати": "Forward",
+    "Режим «Увімк»: повтори не пересилаються, їх видно тільки тут. Жовте — переслано, червоне — сховано.": "«On» mode: repeats are not forwarded, you see them only here. Yellow: forwarded, red: hidden.",
+    "Тестовий режим: повтори ще пересилаються в групу, а тут позначені жовтим. Коли переконаєшся, що тут лише справжні дублікати, увімкни «Увімк» на панелі справа. Жовте — переслано, червоне — сховано.": "Test mode: repeats are still forwarded to the group and marked yellow here. Once you are sure these are real duplicates, switch to «On» in the right panel. Yellow: forwarded, red: hidden.",
+    "Пошук дублікатів вимкнено на панелі справа. Жовте — переслано, червоне — сховано.": "Duplicate search is off in the right panel. Yellow: forwarded, red: hidden.",
+    "Локації": "Locations", "Категорії": "Categories", "Реклама за посиланнями": "Ads by links", "Ключові слова": "Keywords",
+    "Прибрано вручну": "Removed by hand", "Інше": "Other", "за 7 днів": "last 7 days", "Усі теми": "All topics",
+    "Нічого не відфільтровано.": "Nothing filtered.", "Пройшло": "Passed", "Відфільтровано": "Filtered",
+    "Пости за останні 7 днів з усіх тем. Старші база не зберігає.": "Posts from all topics over the last 7 days. The database keeps nothing older.",
+    "Головне": "Overview", "Постів": "Posts", "Окремо рахувати тему": "Count a topic separately",
+    "схожих пройшло з позначкою": "similar posts passed with a label", "копій замінено версією з фото чи відео": "copies replaced with the photo or video version",
+    "Джерела, з яких найбільше відсіяно": "Sources screened out the most", "Фільтр": "Filtered", "Дублі": "Dups", "Відсіяно": "Screened out",
+    "Нічого не відсіяно.": "Nothing screened out.", "По днях": "By day", "Нових постів ще не було.": "No new posts yet.", "Завантажую…": "Loading…",
+    "Побачив непотрібний пост? Натисни «🚫 Таке не пересилати» і поклади його в категорію («Тривоги», «Зниклі люди»…). Пост зникне з групи (тут він лишиться з позначкою), а схожі за змістом більше туди не потраплять. Якщо категорія зупинила щось потрібне, натисни «✅ Це важливе»: пост перешлеться, а категорія запам’ятає виняток.": "Saw a post you don't need? Click «🚫 Don't forward this» and put it into a category («Alerts», «Missing people»…). The post leaves the group (it stays here, marked), and posts with similar meaning won't get there again. If a category stopped something you need, click «✅ This matters»: the post is forwarded and the category remembers the exception.",
+    "Категорія вчиться на прикладах: пост не пересилається, якщо він схожий на приклад «не пересилати» не менше, ніж на поріг, і при цьому не ближчий до прикладу «пересилати». Порівнюється зміст, а не слова, тож працює і з іншими формулюваннями, і російською. Найпростіше додавати приклади прямо зі сторінки постів.": "A category learns from examples: a post is not forwarded if it is at least as similar as the threshold to a «don't forward» example and not closer to a «forward» one. It compares meaning, not words, so it works with other wording and with Russian too. The easiest way to add examples is right from the posts page.",
+    "Назва, напр. «Тривоги»": "Name, e.g. «Alerts»", "Назва категорії": "Category name",
+    "Приклад: текст або посилання t.me/…": "Example: text or a t.me/… link", "Перший приклад": "First example",
+    "Точний збіг у тексті, без розуміння змісту. Корисно для хештегів чи назв рубрик.": "Exact match in the text, without understanding meaning. Useful for hashtags or section names.",
+    "слово": "word", "Видалити слово": "Delete the word", "Слово або частина слова": "Word or part of a word",
+    "Нове ключове слово": "New keyword", "Додати слово": "Add word",
+    "Прибрано з групи.": "Removed from the group.", "Додано.": "Added.", "Збережено.": "Saved.", "Перенесено.": "Moved.", "Видалено.": "Deleted.",
+    "Напиши назву місця": "Type a place name", "Напиши назву категорії": "Type a category name",
+    "Переслано в групу": "Forwarded to the group", "Переслано. Ці посилання більше не вважатимуться рекламою": "Forwarded. These links won't count as ads anymore",
+    "Переслано. Категорія запам’ятала виняток": "Forwarded. The category remembered the exception",
+    "Фільтр реклами увімкнено": "Ad filter on", "Фільтр реклами вимкнено": "Ad filter off", "Виняток прибрано": "Exception removed",
+    "Категорію видалено": "Category deleted", "Приклад прибрано": "Example removed",
+    "Потрібні назва і хоча б один приклад": "A name and at least one example are needed", "Слово видалено": "Word deleted",
+    "Пересилаю все, дублікати не шукаю.": "Forwarding everything, not looking for duplicates.",
+    "Пересилаю все, а схожі пости позначаю тут, у вкладці «Дублікати». Так ти перевіриш, чи модель не помиляється.": "Forwarding everything and marking similar posts in the «Duplicates» tab, so you can check the model isn't wrong.",
+    "Дублікати не пересилаю, вони видні лише в адмінці.": "Duplicates are not forwarded, you see them only in the admin.",
+    "Натисни, щоб шукати повтори лише всередині теми": "Click to look for repeats only inside the topic",
+    "Натисни, щоб шукати повтори і в інших темах": "Click to look for repeats in other topics too",
+    "Пошук дублікатів вимкнено": "Duplicate search off", "Тестовий режим: лише позначаю схожі": "Test mode: only marking similar posts",
+    "Дублікати більше не пересилаються": "Duplicates are no longer forwarded", "Така тема вже є": "This topic already exists",
+    "Картинка завелика, до 12 МБ": "The picture is too large, 12 MB max", "Тему видалено, група в Telegram лишилась": "Topic deleted, the Telegram group stays",
+    "Список оновлено": "List refreshed", "Підключаюсь до агрегатора…": "Connecting to the aggregator…", "Недоступний": "Unreachable",
+    "Сервер недоступний. Перевір інтернет: застосунок сам перепідключиться.": "The server is unreachable. Check the internet: the app reconnects by itself.",
+    "Спробувати ще": "Try again", "Завантажую канали…": "Loading channels…", "Читаю список твоїх каналів і груп.": "Reading your channels and groups.",
+    "Агрегатор запущено, але він не відповідає. Спробуй ще раз за хвилину.": "The aggregator is running but not answering. Try again in a minute.",
+    "Не відповідає": "Not responding", "Відкрий адмінку із застосунку в рядку меню.": "Open the admin from the menu bar app.",
+    "Не підключено": "Not connected", "Теми рахуються разом": "Topics are counted together",
+    "схоже": "similar", "дубль, сховано": "duplicate, hidden", "відфільтровано": "filtered",
+    "прибрано з групи вручну": "removed from the group by hand", "переслано вручну": "forwarded by hand",
+    "замінено версією з відео": "replaced with the video version", "замінив той самий пост без фото": "replaced the same post without a photo",
+    "замінено тим самим постом з фото": "replaced by the same post with a photo",
+  };
+  const many = (n, one, more) => `${n} ${Number(n) === 1 ? one : more}`;
+  const P = [
+    [/^Працює · (\S+) · щойно запущено$/, (b) => `Running · ${b} · just started`],
+    [/^Працює · (\S+) · (\d+) хв$/, (b, m) => `Running · ${b} · ${m} min`],
+    [/^(\d+) (джерело|джерел)$/, (n) => many(n, "source", "sources")],
+    [/^(\d+) за тиждень$/, (n) => `${n} this week`],
+    [/^(\d+) категорій$/, (n) => many(n, "category", "categories")],
+    [/^Тема для (.+)$/, (s) => `Topic for ${s}`],
+    [/^(.*) · приховане в списках, пости пересилаються$/, (s) => `${s} · hidden from lists, posts are forwarded`],
+    [/^(схоже|дубль, сховано|відфільтровано) (\d+%)$/, (s, p) => `${T[s]} ${p}`],
+    [/^ → (.+)$/, (s) => ` → ${name(s)}`],
+    [/^категорія «(.+)» \((.+)\)$/, (s, p) => `category «${name(s)}» (${p})`],
+    [/^локація «(.+)»$/, (s) => `location «${name(s)}»`],
+    [/^ключове слово «(.+)»$/, (s) => `keyword «${s}»`],
+    [/^як у «(.+)» \((.+)\)$/, (s, p) => `same as «${s}» (${p})`],
+    [/^схоже на «(.+)» \((.+)\)$/, (s, p) => `similar to «${s}» (${p})`],
+    [/^реклама: (.+)$/, (s) => `ad: ${s}`],
+    [/^Не вдалося: (.*)$/, (s) => `Failed: ${s}`],
+    [/^Не вдалося завантажити пости: (.*)$/, (s) => `Couldn't load posts: ${s}`],
+    [/^Не вдалося порахувати статистику: (.*)$/, (s) => `Couldn't count statistics: ${s}`],
+    [/^Помилка: (.*)$/, (s) => `Error: ${s}`],
+    [/^У пості є «(.+)» зі списку «Завжди пропускати», тож такі пости проходитимуть\. Цей пост однаково зникне з групи\.$/, (s) => `The post mentions «${s}» from «Always let through», so posts like it will pass. This post still leaves the group.`],
+    [/^спрацювала (\d+)×$/, (n) => `triggered ${n}×`],
+    [/^зупинила (\d+) за тиждень$/, (n) => `stopped ${n} this week`],
+    [/^(\d+) (?:приклад|прикладів) «не пересилати»(?:, (\d+) «пересилати»)? · поріг (\d+%)$/, (b, k, p) =>
+      `${many(b, "«don't forward» example", "«don't forward» examples")}${k ? `, ${k} «forward»` : ""} · threshold ${p}`],
+    [/^у темі «(.+)»$/, (s) => `in topic «${name(s)}»`],
+    [/^Без «(.+)»$/, (s) => `Without «${name(s)}»`],
+    [/^«(.+)»$/, (s) => `«${name(s)}»`],
+    [/^ще (\d+): (.+)$/, (n, list) => `${n} more: ` + list.split(", ").map((x) => { const m = x.match(/^(.+) (\d+)$/); return m ? `${name(m[1])} ${m[2]}` : x; }).join(", ")],
+    [/^Чому відфільтровано · (.+)$/, (n) => `Why filtered · ${n}`],
+    [/^Вручну випущено після фільтра: (.+)\. Це помилки фільтрів\.$/, (n) => `Released by hand after a filter: ${n}. These are filter mistakes.`],
+    [/^повторів сховано(?:, з них (.+) з інших тем)?$/, (n) => `repeats hidden${n ? `, ${n} of them from other topics` : ""}`],
+    [/^(.+): пройшло (\d+), відфільтровано (\d+), дублікати (\d+)$/, (d, a, b, c) => `${d}: passed ${a}, filtered ${b}, duplicates ${c}`],
+    [/^(Пройшло|Відфільтровано|Дублікати): (.+)$/, (k, n) => `${T[k]}: ${n}`],
+    [/^Зараз категорія зупинила б (\d+) з постів за тиждень$/, (n) => `The category would now stop ${n} of this week's posts`],
+    [/^Зараз локації зупинили б (\d+) з постів за тиждень$/, (n) => `Locations would now stop ${n} of this week's posts`],
+    [/^«(.+)» більше не пересилається\.$/, (s) => `«${s}» is no longer forwarded.`],
+    [/^«(.+)» додано\.$/, (s) => `«${s}» added.`],
+    [/^Категорію «(.+)» створено\.$/, (s) => `Category «${s}» created.`],
+    [/^Локації тепер діють у темі «(.+)»$/, (s) => `Locations now work in «${name(s)}»`],
+    [/^У темі «(.+)» локації більше не діють$/, (s) => `Locations no longer work in «${name(s)}»`],
+    [/^Тепер діє в темі «(.+)»$/, (s) => `Now active in «${name(s)}»`],
+    [/^У темі «(.+)» більше не діє$/, (s) => `No longer active in «${name(s)}»`],
+    [/^(.+) більше не вважається рекламою$/, (s) => `${s} no longer counts as an ad`],
+    [/^Слово «(.+)» додано$/, (s) => `Word «${s}» added`],
+    [/^Ти вийшов з «(.+)»$/, (s) => `You left «${s}»`],
+    [/^«(.+)» заглушено: архів, без звуку, усе прочитане$/, (s) => `«${s}» muted: archived, silent, all read`],
+    [/^«(.+)» повернуто в список чатів$/, (s) => `«${s}» is back in the chat list`],
+    [/^«(.+)» приховано$/, (s) => `«${s}» hidden`],
+    [/^«(.+)» знову видно$/, (s) => `«${s}» visible again`],
+    [/^Поріг: (.+)$/, (s) => `Threshold: ${s}`],
+    [/^Поріг схожості: (.+)$/, (s) => `Similarity threshold: ${s}`],
+    [/^Схожість у межах 10 хвилин: (.+)$/, (s) => `Similarity within 10 minutes: ${s}`],
+    [/^«(.+)»: повтори шукаю лише всередині теми$/, (s) => `«${name(s)}»: repeats only inside the topic`],
+    [/^«(.+)»: повтори шукаю і в інших темах$/, (s) => `«${name(s)}»: repeats in other topics too`],
+    [/^Тему «(.+)» створено, група є в Telegram$/, (s) => `Topic «${s}» created, the group is in Telegram`],
+    [/^Тему «(.+)» видно окремо$/, (s) => `Topic «${name(s)}» is counted separately`],
+    [/^(.+) прибрано$/, (s) => `${s} removed`],
+  ];
+
+  function tr(s) {
+    if (!CYR.test(s)) return s;
+    const core = s.trim();
+    if (!core) return s;
+    let out = T[core] ?? NAMES[core];
+    if (out == null) for (const [re, f] of P) { const m = core.match(re); if (m) { out = f(...m.slice(1)); break; } }
+    if (out == null && core.length < 400 && /\. \S/.test(core)) {  // several sentences: all of them must be known
+      const parts = core.split(/(?<=\.) /), done = parts.map(tr);
+      if (done.every((x, i) => x !== parts[i])) out = done.join(" ");
+    }
+    if (out == null) return s;
+    return s.slice(0, s.indexOf(core)) + out + s.slice(s.indexOf(core) + core.length);
+  }
+
+  let lang = localStorage.getItem("newsaggLang") === "en" ? "en" : "uk";
+  const ATTRS = ["placeholder", "title", "aria-label"];
+  const origText = new WeakMap(), origAttr = new WeakMap(), mine = new WeakMap();
+  const skip = (el) => !el || el.closest("script,style,.ptext,.t,textarea");
+
+  function apply(root) {
+    if (lang !== "en" || !root) return;
+    if (root.nodeType === 3) return text(root);
+    if (root.nodeType !== 1 || skip(root)) return;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let n = root; n; n = w.nextNode()) {
+      if (n.nodeType === 3) { text(n); continue; }
+      if (skip(n)) continue;
+      for (const a of ATTRS) {
+        const v = n.getAttribute(a);
+        if (!v || mine.get(n)?.[a] === v) continue;
+        const t = tr(v);
+        if (t !== v) {
+          const o = origAttr.get(n) || {}; o[a] = v; origAttr.set(n, o);
+          const m = mine.get(n) || {}; m[a] = t; mine.set(n, m);
+          n.setAttribute(a, t);
+        }
+      }
+    }
+  }
+  function text(n) {
+    if (skip(n.parentElement) || mine.get(n) === n.nodeValue) return;
+    const v = n.nodeValue, t = tr(v);
+    if (t !== v) { origText.set(n, v); mine.set(n, t); n.nodeValue = t; }
+  }
+  function restore(root) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let n = root; n; n = w.nextNode()) {
+      if (n.nodeType === 3) { if (origText.has(n) && mine.get(n) === n.nodeValue) n.nodeValue = origText.get(n); mine.delete(n); continue; }
+      const o = origAttr.get(n);
+      if (o) for (const a in o) if (mine.get(n)?.[a] === n.getAttribute(a)) n.setAttribute(a, o[a]);
+      mine.delete(n);
+    }
+  }
+  function sync() {
+    document.documentElement.lang = lang === "en" ? "en" : "uk";
+    document.title = lang === "en" ? "News aggregator" : "Агрегатор новин";
+    document.querySelectorAll("#lang [data-lang]").forEach((b) => b.classList.toggle("sel", b.dataset.lang === lang));
+  }
+  document.addEventListener("DOMContentLoaded", () => {
+    new MutationObserver((muts) => {
+      if (lang !== "en") return;
+      for (const m of muts) {
+        if (m.type === "childList") m.addedNodes.forEach(apply);
+        else if (m.type === "characterData") text(m.target);
+        else apply(m.target);
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+    sync(); apply(document.body);
+  });
+  return {
+    get lang() { return lang; },
+    locale: () => (lang === "en" ? "en-GB" : "uk-UA"),
+    set(l) {
+      if (l === lang) return;
+      lang = l; localStorage.setItem("newsaggLang", l); sync();
+      if (l === "en") apply(document.body); else restore(document.body);
+      document.dispatchEvent(new Event("langchange"));
+    },
+  };
+})();
+</script>
 <script>
 // Every range input gets a percent scale and a live bubble (see .rng in the CSS).
 function enhanceRange(inp) {
@@ -417,7 +684,7 @@ function render() {
     const d = new Date(a.t * 1000);
     const badge = a.status ? `<span class="badge ${a.status}">${STATUS[a.status] || a.status}${a.score != null && a.score < 1 ? " " + Math.round(a.score * 100) + "%" : ""}</span>` : "";
     const like = a.like ? `<div class="like">${esc(a.like)}</div>` : "";
-    return `<div class="ev"><span class="when">${d.toLocaleTimeString("uk", {hour: "2-digit", minute: "2-digit"})}</span> <b>${esc(a.source)}</b> → ${esc(a.topic)}${badge}${like}</div>`;
+    return `<div class="ev"><span class="when">${d.toLocaleTimeString(i18n.locale(), {hour: "2-digit", minute: "2-digit"})}</span> <b>${esc(a.source)}</b> → ${esc(a.topic)}${badge}${like}</div>`;
   }).join("") : `<div class="empty" style="padding:0">Поки тихо. Нові пости з’являться тут.</div>`;
 }
 
@@ -481,7 +748,7 @@ async function loadPreview(cid, threshold) {
 }
 const groupLink = (chat, msg) => `https://t.me/c/${String(chat).replace(/^-100/, "")}/${msg}`;
 const safeLink = (u) => /^https:\/\/t\.me\//.test(u || "") ? u : "";
-const ago = (t) => new Date(t * 1000).toLocaleString("uk", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
+const ago = (t) => new Date(t * 1000).toLocaleString(i18n.locale(), { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
 const pct = (x) => Math.round(x * 100) + "%";
 
 function postCard(p, showTopic) {
@@ -640,13 +907,13 @@ async function loadStats() {
   catch (e) { toast("Не вдалося порахувати статистику: " + e.message); }
 }
 const pctOf = (n, total) => total ? Math.round(n / total * 100) + "%" : "0%";
-const num = (n) => n.toLocaleString("uk-UA");
+const num = (n) => n.toLocaleString(i18n.locale());
 function renderStats(v) {
   $("viewTitle").textContent = "Статистика";
   if (!sdata) { $("viewCount").textContent = ""; v.innerHTML = `<div class="empty">Рахую…</div>`; return; }
   const weekAgo = Date.now() / 1000 - 7 * 86400;
-  const since = new Date(sdata.since * 1000).toLocaleDateString("uk-UA", { day: "numeric", month: "long" });
-  $("viewCount").textContent = sdata.since > weekAgo + 3600 ? `з ${since}` : "за 7 днів";
+  const since = new Date(sdata.since * 1000).toLocaleDateString(i18n.locale(), { day: "numeric", month: "long" });
+  $("viewCount").textContent = sdata.since > weekAgo + 3600 ? (i18n.lang === "en" ? `since ${since}` : `з ${since}`) : "за 7 днів";
   const apart = data.topics.find((t) => t.id === sdata.apart);
   const scopeName = { all: "Усі теми", rest: apart ? `Без «${apart.name}»` : "", apart: apart ? `«${apart.name}»` : "" };
   const sc = sdata.scopes;
@@ -667,12 +934,12 @@ function renderStats(v) {
   const max = Math.max(1, ...b.days.map((d) => d.sent + d.filtered + d.dup));
   const label = { sent: "Пройшло", filtered: "Відфільтровано", dup: "Дублікати" };
   const cols = b.days.map((d) => {
-    const day = new Date(d.day * 1000).toLocaleDateString("uk-UA", { weekday: "short", day: "numeric" });
+    const day = new Date(d.day * 1000).toLocaleDateString(i18n.locale(), { weekday: "short", day: "numeric" });
     const segs = ["sent", "filtered", "dup"].filter((k) => d[k]).map((k) => `<i style="height:${d[k] / max * 100}%;background:${SCOL[k]}"></i>`).join("");
     return `<div class="scol" tabindex="0" aria-label="${esc(day)}: пройшло ${d.sent}, відфільтровано ${d.filtered}, дублікати ${d.dup}">${segs}
       <span class="tip"><b>${esc(day)}</b><br>${["sent", "filtered", "dup"].map((k) => `${label[k]}: ${num(d[k])}`).join("<br>")}</span></div>`;
   }).join("");
-  const days = b.days.map((d) => `<span>${esc(new Date(d.day * 1000).toLocaleDateString("uk-UA", { weekday: "short", day: "numeric" }))}</span>`).join("");
+  const days = b.days.map((d) => `<span>${esc(new Date(d.day * 1000).toLocaleDateString(i18n.locale(), { weekday: "short", day: "numeric" }))}</span>`).join("");
 
   v.innerHTML = `<p class="note">Пости за останні 7 днів з усіх тем. Старші база не зберігає.</p>
     <div class="stc"><h3>Головне</h3>
@@ -961,6 +1228,8 @@ function bind() {
     filter = "all"; toast("Тему видалено, група в Telegram лишилась"); await load();
   });
   $("refresh").addEventListener("click", () => load(true).then(() => toast("Список оновлено")));
+  $("lang").addEventListener("click", (e) => { const b = e.target.closest("[data-lang]"); if (b) i18n.set(b.dataset.lang); });
+  document.addEventListener("langchange", () => { if (data) render(); });
   $("statsBtn").addEventListener("click", () => {
     filter = "stats"; confirmDel = false; armedLeave = null; pickFor = null; sdata = null;
     render(); loadStats();
