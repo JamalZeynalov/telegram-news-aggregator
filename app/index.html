@@ -78,6 +78,7 @@ select.set{border-color:var(--c);box-shadow:inset 3px 0 0 var(--c)}
 .stt th{font-weight:500;color:var(--mute);font-size:12px;text-align:right;padding:4px 8px}
 .stt td{text-align:right;padding:7px 8px;border-top:1px solid var(--line)}
 .stt th:first-child,.stt td:first-child{text-align:left;padding-left:0}
+.stt td:first-child{width:42%}.stt tr.main td:first-child,.stt td.nw{white-space:nowrap}
 .stt td.big{font:700 18px "Red Hat Display",sans-serif}
 .stt .u{font-size:12px;margin-left:4px}
 .stt tr.main td{font-weight:600}
@@ -649,7 +650,7 @@ function renderStats(v) {
   const apart = data.topics.find((t) => t.id === sdata.apart);
   const scopeName = { all: "Усі теми", rest: apart ? `Без «${apart.name}»` : "", apart: apart ? `«${apart.name}»` : "" };
   const sc = sdata.scopes;
-  const row = (key, cls = "") => { const b = sc[key]; return `<tr class="${cls}"><td>${esc(scopeName[key])}</td><td class="big">${num(b.total)}</td>
+  const row = (key, cls = "") => { const b = sc[key]; return `<tr class="${cls}"><td class="nw">${esc(scopeName[key])}</td><td class="big">${num(b.total)}</td>
     <td>${num(b.sent)}<span class="u">${pctOf(b.sent, b.total)}</span></td><td>${num(b.filtered)}<span class="u">${pctOf(b.filtered, b.total)}</span></td>
     <td>${num(b.dup)}<span class="u">${pctOf(b.dup, b.total)}</span></td></tr>`; };
   const b = sc[sscope];
