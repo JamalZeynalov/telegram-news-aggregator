@@ -24,7 +24,7 @@
 - `embedder.py`: текст у вектор, MiniLM через fastembed, локально.
 - `api.py`: HTTP API і сторінка `app/index.html` на `127.0.0.1:8765`, заголовок `X-Token` з `.api_token`. Обробники тонкі; `ValueError` повертає 400.
 - `aggregator.py`: точка входу. Лише збирає частини й підписується на події Telegram.
-- `native/`: застосунок у рядку меню (Swift, AppKit). Тримає SSH-тунель `127.0.0.1:18765 → сервер:8765`, показує адмінку у WKWebView і передає токен як `window.NEWSAGG`.
+- `native/`: застосунок у рядку меню (Swift, AppKit). Тримає SSH-тунель `127.0.0.1:18765 → сервер:8765`, показує адмінку у WKWebView і передає токен, мову й тему як `window.NEWSAGG`.
 - `deploy/`: сервер Ubuntu (systemd `newsagg`, код у `~/newsagg`), SSH-хост `newsagg`.
 
 ## Правила
@@ -34,5 +34,6 @@
 - Без платних API: усе рахується локально.
 - Зміни в Python або `app/` викочуються через `deploy/deploy.sh` (копіює лише файли з git). Зміни в `native/` вимагають `native/build.sh --install`.
 - Інтерфейс і тексти для людини українською, з перемиканням на англійську. Мова одна на застосунок і адмінку (`Settings.language` у `native/`): новий текст у Swift пиши як `t("…", "…")`, нову фразу сторінки додавай у словник `window.i18n` в `app/index.html`.
+- Кольори сторінки беруться лише зі змінних CSS (`--bg`, `--panel`, `--ink`…). Кожна тема задає їх у своєму блоці `:root[data-theme=…]` в `app/index.html`. Новий колір додай змінною в усі теми, а фон теми ще й у `Theme.swift`.
 - Перед деплоєм: `.venv/bin/python -m pytest -q` і `.venv/bin/python -m pyflakes *.py tests/*.py` (залежності: `requirements-dev.txt`). Telegram і модель у тестах підмінені (`tests/conftest.py`), тож тести не чіпають сесію. Нова логіка приходить разом із тестом.
 - Новий модуль говорить із Telegram тільки через `telegram_io.py`, а з базою через класи з розділу «Дані».
