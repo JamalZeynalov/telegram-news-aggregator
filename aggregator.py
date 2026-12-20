@@ -29,31 +29,49 @@ from moderation import Moderation
 from posts import Posts
 from settings import Settings
 from storage import Storage
-from telegram_io import Telegram, has_media
+from telegram_io import Albums, Telegram, has_media
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 log = logging.getLogger("aggregator")
 
+RECOVER_START = 2 * 60   # first look for missed posts this long after start: catch_up replays first
+RECOVER_EVERY = 10 * 60
+
 
 def is_source_post(event) -> bool:
     """New post in a channel or group (your own messages are skipped)."""
-    out = event.messages[0].out if hasattr(event, "messages") else event.out
-    return (event.is_channel or event.is_group) and not out
+    return (event.is_channel or event.is_group) and not event.out
+
+
+async def recover_missed(store: Storage, delivery: Delivery) -> None:
+    """Now and then, recent posts of routed channels that live updates missed go through delivery."""
+    await asyncio.sleep(RECOVER_START)
+    while True:
+        for chat_id in store.routed_ids():
+            topic = store.route(chat_id)
+            if not topic:
+                continue
+            try:
+                await delivery.recover(topic, chat_id)
+            except Exception as e:  # a channel you left or that's gone: try again next time
+                log.warning("could not look for missed posts of %s: %s", chat_id, e)
+        await asyncio.sleep(RECOVER_EVERY)
 
 
 def listen(client: TelegramClient, store: Storage, telegram: Telegram, delivery: Delivery) -> None:
     """Telegram's events, handed to delivery."""
-    async def on_post(event):
-        if event.message.grouped_id:  # album parts are handled by on_album
-            return
-        topic = store.route(event.chat_id)
-        if topic:
-            await delivery.deliver(topic, telegram.incoming(await event.get_chat(), [event.message]))
+    albums = Albums()
 
-    async def on_album(event):
+    async def on_post(event):
         topic = store.route(event.chat_id)
-        if topic:
-            await delivery.deliver(topic, telegram.incoming(await event.get_chat(), event.messages))
+        if not topic:
+            return
+        messages = [event.message]
+        if event.message.grouped_id:  # an album comes as one message per photo
+            messages = await albums.collect(event.chat_id, event.message)
+            if not messages:
+                return  # the handler of the album's first part delivers it
+        await delivery.deliver(topic, telegram.incoming(await event.get_chat(), messages))
 
     async def on_edit(event):
         msg = event.message
@@ -69,7 +87,6 @@ def listen(client: TelegramClient, store: Storage, telegram: Telegram, delivery:
         await telegram.read_all(event.chat_id, event.id)
 
     client.add_event_handler(on_post, events.NewMessage(func=is_source_post))
-    client.add_event_handler(on_album, events.Album(func=is_source_post))
     client.add_event_handler(on_edit, events.MessageEdited(func=is_source_post))
     client.add_event_handler(on_muted, events.NewMessage(incoming=True, func=lambda e: e.chat_id in store.muted_ids()))
 
@@ -94,7 +111,11 @@ async def run(client: TelegramClient, bot: TelegramClient, bot_token: str) -> No
         moderation=moderation, activity=delivery.activity, me=me, bot=telegram.bot_username,
     ), api.load_token(os.path.join(HERE, ".api_token")))
     log.info("Listening; the bot @%s posts into the groups", telegram.bot_username)
-    await asyncio.gather(client.run_until_disconnected(), bot.run_until_disconnected())
+    recovering = asyncio.create_task(recover_missed(store, delivery))
+    try:
+        await asyncio.gather(client.run_until_disconnected(), bot.run_until_disconnected())
+    finally:
+        recovering.cancel()
 
 
 def main() -> None:

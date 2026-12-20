@@ -105,13 +105,13 @@ class FakeMessage:
         return []
 
 
-def incoming(source=100, msg_ids=(1,), text=TEXT, photo=False, bare=None):
+def incoming(source=100, msg_ids=(1,), text=TEXT, photo=False, bare=None, date=0.0):
     from delivery import Incoming
     messages = [FakeMessage(i, text if n == 0 else "", photo) for n, i in enumerate(msg_ids)]
     return Incoming(source_id=source, title=f"Канал {source}", username=f"chan{source}",
                     link=f"https://t.me/chan{source}/{msg_ids[0]}", msg_ids=list(msg_ids), text=text,
                     bare=(len(msg_ids) == 1 and not photo) if bare is None else bare,
-                    messages=messages, chat=object())
+                    messages=messages, chat=object(), date=date)
 
 
 class FakeTelegram:
@@ -123,6 +123,7 @@ class FakeTelegram:
         self.read: list[int] = []
         self.photos: dict[int, bytes] = {}           # first message id -> picture
         self.stored: dict[tuple[int, tuple], object] = {}
+        self.channel: list = []                      # what recent() finds in a channel
         self.next_id = 500
 
     async def forward(self, chat_id, post):
@@ -138,6 +139,9 @@ class FakeTelegram:
 
     async def history(self, post):
         return []
+
+    async def recent(self, chat_id, since):
+        return [p for p in self.channel if p.date >= since]
 
     async def mark_read(self, post):
         self.read.append(post.msg_ids[-1])

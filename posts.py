@@ -108,6 +108,11 @@ class Posts:
             (topic_id, source_id, time.time() - dedup.WINDOW, f"%,{msg_id},%"),
         ).fetchone() is not None
 
+    def first_handled(self, topic_id: int, source_id: int) -> float | None:
+        """When the oldest post still kept from this source in this topic was handled."""
+        return self.db.execute(
+            "SELECT MIN(ts) FROM posts WHERE topic_id=? AND source_id=?", (topic_id, source_id)).fetchone()[0]
+
     # ---------- reading for the admin ----------
 
     def post(self, post_id: int) -> dict | None:

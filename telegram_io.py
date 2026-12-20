@@ -7,6 +7,7 @@ import io
 import logging
 import re
 import time
+from dataclasses import dataclass
 
 from PIL import Image
 from telethon import TelegramClient, utils
@@ -31,7 +32,9 @@ ARCHIVE_FOLDER = 1
 RELAY_TITLE = "Агрегатор · буфер"
 DIALOGS_TTL = 60   # seconds the dialog list is cached
 HISTORY = 40       # recent messages a source's footer is learned from
+RECENT = 50        # newest messages of a channel looked through for posts live updates missed
 PHOTO_SIDE = 640
+ALBUM_QUIET = 2.0  # seconds without a new part before an album counts as complete
 
 
 def post_link(chat, msg_id: int) -> str:
@@ -61,6 +64,39 @@ def square_jpeg(image: bytes) -> bytes:
 
 def data_url(jpeg: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
+
+
+@dataclass
+class _Album:
+    parts: dict          # message id -> message
+    last: float          # when the latest part came, by the loop's clock
+
+
+class Albums:
+    """Telegram sends an album as one message per photo, sometimes seconds apart:
+    the parts are put back together here, so the album is handled as one post."""
+
+    def __init__(self, quiet: float = ALBUM_QUIET):
+        self.quiet = quiet
+        self._open: dict[tuple[int, int], _Album] = {}  # (chat, grouped_id) -> parts so far
+
+    async def collect(self, chat_id: int, message) -> list | None:
+        """Every part of the album, oldest first, to the call that brought its first part, once no
+        new part came for `quiet` seconds. The calls that bring the other parts get None."""
+        loop = asyncio.get_running_loop()
+        key = (chat_id, message.grouped_id)
+        album = self._open.get(key)
+        if album:
+            album.parts[message.id] = message
+            album.last = loop.time()
+            return None
+        album = self._open[key] = _Album({message.id: message}, loop.time())
+        try:
+            while (left := album.last + self.quiet - loop.time()) > 0:
+                await asyncio.sleep(left)
+        finally:
+            del self._open[key]
+        return [album.parts[i] for i in sorted(album.parts)]
 
 
 class Telegram:
@@ -95,7 +131,8 @@ class Telegram:
             source_id=chat.id, title=utils.get_display_name(chat),
             username=getattr(chat, "username", None), link=post_link(chat, messages[0].id),
             msg_ids=[m.id for m in messages], text="\n".join(m.message for m in messages if m.message),
-            bare=len(messages) == 1 and not has_media(messages), messages=messages, chat=chat)
+            bare=len(messages) == 1 and not has_media(messages), messages=messages, chat=chat,
+            date=messages[0].date.timestamp() if getattr(messages[0], "date", None) else 0.0)
 
     async def forward(self, chat_id: int, post: Incoming) -> int:
         """Post into a group *as the bot*. Returns the id of the copy in the group.
@@ -157,6 +194,18 @@ class Telegram:
             return None
         sizes = [s for s in photo.sizes if getattr(s, "type", "") in ("m", "x", "s")]
         return await self.client.download_media(photo, file=bytes, thumb=sizes[0] if sizes else -1)
+
+    async def recent(self, chat_id: int, since: float) -> list[Incoming]:
+        """A routed channel's posts since `since` (a Unix time), oldest first; an album is one post."""
+        chat = await self.client.get_entity(chat_id)
+        groups: dict = {}
+        async for m in self.client.iter_messages(chat, limit=RECENT):
+            if m.date.timestamp() < since:
+                break
+            if m.out or m.action:  # yours, or a service message (pinned, new title)
+                continue
+            groups.setdefault(m.grouped_id or ("s", m.id), []).append(m)
+        return [self.incoming(chat, sorted(g, key=lambda m: m.id)) for g in reversed(groups.values())]
 
     async def history(self, post: Incoming) -> list[list]:
         """The source's recent posts, oldest first; an album is one post."""

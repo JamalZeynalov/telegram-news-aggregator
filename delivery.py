@@ -4,6 +4,7 @@ The order of checks: ads, then filters (keywords, places, categories), then the 
 channel's text version of a photo post, then duplicates from other channels.
 """
 
+import asyncio
 import collections
 import logging
 import time
@@ -24,6 +25,9 @@ from storage import Topic
 log = logging.getLogger("delivery")
 
 MEDIA_EDIT_WINDOW = 10 * 60  # a picture added by editing the post within this time replaces the copy
+NETWORK_WAIT = 30            # seconds an optional check waits for Telegram; then the post goes on without it
+RECOVER_WINDOW = 3 * 3600    # posts live updates missed are still delivered while this recent
+RECOVER_AFTER = 120          # a post counts as missed once it is this old and still not handled
 
 
 @dataclass
@@ -38,6 +42,7 @@ class Incoming:
     bare: bool       # one message without media: some channels add the picture by an edit
     messages: list   # Telegram's messages: only the gateway and the ad check look inside
     chat: object     # the channel as Telegram gave it, for the gateway
+    date: float = 0.0  # when the channel posted it (Unix time)
 
 
 class Gateway(Protocol):
@@ -50,6 +55,8 @@ class Gateway(Protocol):
     async def photo(self, post: Incoming) -> bytes | None: ...
 
     async def history(self, post: Incoming) -> list[list]: ...
+
+    async def recent(self, chat_id: int, since: float) -> list[Incoming]: ...
 
     async def mark_read(self, post: Incoming) -> None: ...
 
@@ -86,15 +93,43 @@ class Delivery:
         self.settings = settings
         self.footers = ads.Footers()
         self._footers_tried: set[int] = set()
+        self._busy: set[tuple[int, int, int]] = set()  # (topic, source, first message) being delivered now
         # Posts forwarded without media, for a few minutes: (source, msg) -> (time, post id, group, copy)
         self._bare: dict[tuple[int, int], tuple[float, int | None, int, int]] = {}
         # What the admin's activity feed shows: dicts with t, source, topic, status, score, like.
         self.activity: collections.deque = collections.deque(maxlen=60)
 
     async def deliver(self, topic: Topic, post: Incoming) -> None:
-        if self.posts.seen(topic.id, post.source_id, post.msg_ids[0]):
+        key = (topic.id, post.source_id, post.msg_ids[0])
+        if key in self._busy or self.posts.seen(topic.id, post.source_id, post.msg_ids[0]):
             log.info("skip replayed %s #%s", post.title, post.msg_ids[0])
             return
+        self._busy.add(key)
+        try:
+            await self._deliver(topic, post)
+        finally:
+            self._busy.discard(key)
+
+    async def recover(self, topic: Topic, chat_id: int) -> int:
+        """Posts of a routed channel that live updates never brought (Telegram drops one now
+        and then), delivered late, oldest first. Returns how many.
+
+        Only posts newer than the first one handled for this topic count: a channel routed a
+        minute ago doesn't send its last hours."""
+        now = time.time()
+        recent = await self.gateway.recent(chat_id, now - RECOVER_WINDOW)
+        first = self.posts.first_handled(topic.id, recent[0].source_id) if recent else None
+        if first is None:
+            return 0
+        missed = [p for p in recent if first < p.date < now - RECOVER_AFTER
+                  and (topic.id, p.source_id, p.msg_ids[0]) not in self._busy
+                  and not self.posts.seen(topic.id, p.source_id, p.msg_ids[0])]
+        for post in missed:
+            log.info("missed by live updates: %s #%s", post.title, post.msg_ids[0])
+            await self.deliver(topic, post)
+        return len(missed)
+
+    async def _deliver(self, topic: Topic, post: Incoming) -> None:
         mode = self.settings.dedup_mode
         sig = dd.Signature(text="")
         ad = match = repost = None
@@ -168,7 +203,9 @@ class Delivery:
         """First post from a source this run: learn its signature from its recent posts."""
         self._footers_tried.add(post.source_id)
         try:
-            for messages in await self.gateway.history(post):
+            async with asyncio.timeout(NETWORK_WAIT):
+                history = await self.gateway.history(post)
+            for messages in history:
                 feats = ads.features(messages, post.username)
                 if feats.lines:
                     self.footers.learn(post.source_id, feats)
@@ -183,7 +220,8 @@ class Delivery:
         except Exception:
             log.exception("embed failed")
         try:
-            image = await self.gateway.photo(post)
+            async with asyncio.timeout(NETWORK_WAIT):
+                image = await self.gateway.photo(post)
             if image:
                 sig.phash = dd.phash(image)
         except Exception:

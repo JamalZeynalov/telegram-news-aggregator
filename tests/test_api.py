@@ -7,6 +7,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 import api
+from conftest import remember
 from moderation import Moderation
 
 TOKEN = "secret"
@@ -150,9 +151,24 @@ def test_posts_and_stats(call, posts):
 def test_today_starts_at_the_viewers_midnight(call, posts, db):
     import time
     import stats
-    from conftest import remember
     start = stats.day_start(time.time(), -120)
     before, after = remember(posts, source=1), remember(posts, source=2)
     db.execute("UPDATE posts SET ts=? WHERE id=?", (start - 10, before))
     db.execute("UPDATE posts SET ts=? WHERE id=?", (start + 1, after))
     assert call("GET", "/health?tz=-120")[1]["today"]["sent"] == 1
+
+
+def test_big_answers_are_gzipped(deps, posts):
+    for _ in range(10):
+        remember(posts)
+
+    async def go():
+        async with TestClient(TestServer(api.make_app(deps, TOKEN))) as client:
+            gz = {"X-Token": TOKEN, "Accept-Encoding": "gzip"}
+            page = await client.get("/", headers=gz)
+            listed = await client.get("/posts", headers=gz)
+            small = await client.get("/health", headers=gz)
+            return ([r.headers.get("Content-Encoding") for r in (page, listed, small)],
+                    await page.text(), len((await listed.json())["posts"]))
+    encodings, page, n = asyncio.run(go())
+    assert encodings == ["gzip", "gzip", None] and "<html" in page and n == 10

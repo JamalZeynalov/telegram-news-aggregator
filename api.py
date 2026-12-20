@@ -56,6 +56,7 @@ from storage import Storage, Topic
 
 log = logging.getLogger("api")
 PORT = 8765
+COMPRESS_FROM = 4096  # answers bigger than this many bytes are gzipped
 HERE = os.path.dirname(os.path.abspath(__file__))
 RSS_UNIT = 1024 * 1024 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KiB on Linux
 
@@ -113,11 +114,11 @@ def make_app(d: Deps, token: str) -> web.Application:
     @web.middleware
     async def guard(request, handler):
         if request.path == "/" and request.method == "GET":
-            return await handler(request)  # the admin page itself holds no secrets
+            return _compressed(await handler(request))  # the admin page itself holds no secrets
         if not secrets.compare_digest(request.headers.get("X-Token", "").encode(), token.encode()):
             return web.json_response({"error": "unauthorized"}, status=401)
         try:
-            return await handler(request)
+            return _compressed(await handler(request))
         except web.HTTPException:
             raise
         except NotFound as e:
@@ -131,6 +132,13 @@ def make_app(d: Deps, token: str) -> web.Application:
     app = web.Application(middlewares=[guard], client_max_size=20 * 1024 * 1024)  # photo uploads
     app.add_routes(_service_routes(d, started) + _source_routes(d, started) + _filter_routes(d))
     return app
+
+
+def _compressed(resp):
+    """Big answers go gzipped: the app reads them through an SSH tunnel, and the posts list is ~500 KB."""
+    if isinstance(resp, web.Response) and resp.body is not None and len(resp.body) > COMPRESS_FROM:
+        resp.enable_compression()
+    return resp
 
 
 def _tz(request) -> int:
@@ -150,7 +158,9 @@ def _topic(d: Deps, topic_id) -> Topic:
 
 def _service_routes(d: Deps, started: float) -> list:
     async def page(request):
-        return web.FileResponse(os.path.join(HERE, "app", "index.html"), headers={"Cache-Control": "no-store"})
+        with open(os.path.join(HERE, "app", "index.html"), "rb") as f:
+            return web.Response(body=f.read(), content_type="text/html", charset="utf-8",
+                                headers={"Cache-Control": "no-store"})
 
     async def health(request):
         return web.json_response({
