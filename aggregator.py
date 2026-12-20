@@ -31,6 +31,7 @@ from telethon.tl.types import (
 import ads
 import api
 import dedup as dd
+from settings import Settings
 from storage import Storage, Topic
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,6 +54,7 @@ client = TelegramClient(
     flood_sleep_threshold=300, catch_up=True,
 )
 store = Storage(os.path.join(HERE, "aggregator.db"))
+settings = Settings(store)
 bot = TelegramClient(os.path.join(HERE, "bot"), API_ID, API_HASH)
 dedup = dd.Dedup(store.db, os.path.join(HERE, ".models"))
 
@@ -78,14 +80,6 @@ footers = ads.Footers()
 footers_tried: set[int] = set()
 
 
-def ads_enabled() -> bool:
-    return (store.get_setting("ads_filter") or "on") == "on"
-
-
-def ads_allowed() -> set[str]:
-    return set(filter(None, (store.get_setting("ads_allowed") or "").split(",")))
-
-
 async def learn_footer(chat) -> None:
     """First post from a source this run: learn its signature from recent history."""
     footers_tried.add(chat.id)
@@ -99,7 +93,7 @@ async def learn_footer(chat) -> None:
 
 
 async def ad_verdict(chat, messages) -> "ads.Verdict | None":
-    if not ads_enabled():
+    if not settings.ads_enabled:
         return None
     if not footers.known(chat.id) and chat.id not in footers_tried:
         try:
@@ -107,21 +101,9 @@ async def ad_verdict(chat, messages) -> "ads.Verdict | None":
         except Exception:
             log.exception("could not learn the footer of %s", chat.id)
     feats = ads.features(messages, getattr(chat, "username", None))
-    verdict = ads.check(feats, footers.footer(chat.id), ads_allowed())
+    verdict = ads.check(feats, footers.footer(chat.id), settings.ads_allowed)
     footers.learn(chat.id, feats)
     return verdict if verdict.is_ad else None
-
-
-def dedup_alone() -> set[int]:
-    """Topics whose duplicates are looked for only inside the topic (Радар: alerts aren't news)."""
-    return {int(t) for t in (store.get_setting("dedup_alone") or "").split(",") if t.strip()}
-
-
-def dedup_settings() -> tuple[str, float, float]:
-    mode = store.get_setting("dedup_mode") or dd.DEFAULT_MODE
-    threshold = float(store.get_setting("dedup_threshold") or dd.DEFAULT_THRESHOLD)
-    recent = float(store.get_setting("dedup_recent_threshold") or dd.DEFAULT_RECENT_THRESHOLD)
-    return mode, threshold, recent
 
 
 async def forward(topic: Topic, chat, messages) -> int:
@@ -132,7 +114,7 @@ async def forward(topic: Topic, chat, messages) -> int:
     relay copy is deleted. Returns the id of the message in the topic group.
     """
     try:
-        relay = int(store.get_setting("relay_chat"))
+        relay = settings.relay_chat
         sent = await client.forward_messages(relay, messages)
         sent = sent if isinstance(sent, list) else [sent]
         ids = [m.id for m in sent if m]
@@ -161,7 +143,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
     title = utils.get_display_name(chat)
     source_link = post_link(chat, messages[0].id)
     raw_text = "\n".join(m.message for m in messages if m.message)
-    mode, threshold, recent_threshold = dedup_settings()
+    mode = settings.dedup_mode
     sig = dd.Signature(text="")
     match = blocked = ad = repost = None
     try:
@@ -175,7 +157,8 @@ async def deliver(topic: Topic, chat, messages) -> None:
         if not blocked:
             repost = dedup.photo_repost(topic.id, chat.id, sig)
         if not blocked and not repost and mode != "off":
-            match = dedup.find(topic.id, chat.id, sig, threshold, recent_threshold, dedup_alone())
+            match = dedup.find(topic.id, chat.id, sig, settings.dedup_threshold,
+                               settings.dedup_recent_threshold, settings.dedup_alone)
     except Exception:
         log.exception("dedup check failed")
     pct = f"{match.score:.0%}" if match else ""
@@ -349,14 +332,13 @@ async def create_group(title: str, about: str) -> int:
 
 async def add_bot(chat_id: int) -> None:
     """Make the bot an admin of a topic group or the relay channel (idempotent)."""
-    done = set(filter(None, (store.get_setting("bot_in") or "").split(",")))
-    if str(chat_id) in done:
+    if chat_id in settings.bot_admin_in:
         return
     entity = await client.get_entity(chat_id)
     rights = (ChatAdminRights(delete_messages=True, pin_messages=True) if entity.megagroup else
               ChatAdminRights(post_messages=True, edit_messages=True, delete_messages=True))
     await client(EditAdminRequest(entity, BOT_USERNAME[0], rights, rank="агрегатор"))
-    store.set_setting("bot_in", ",".join(done | {str(chat_id)}))
+    settings.mark_bot_admin_in(chat_id)
     log.info("Bot added to %s", utils.get_display_name(entity))
 
 
@@ -365,13 +347,13 @@ BOT_USERNAME: list[str] = [""]
 
 async def ensure_relay() -> None:
     """Private channel the bot forwards from, plus the bot in every topic group."""
-    if not store.get_setting("relay_chat"):
+    if settings.relay_chat is None:
         result = await client(CreateChannelRequest(
             title=RELAY_TITLE, about="Технічний канал агрегатора, не видаляй.", broadcast=True))
         relay = result.chats[0]
         await archive_and_mute(relay)
-        store.set_setting("relay_chat", str(utils.get_peer_id(relay)))
-    for chat_id in [int(store.get_setting("relay_chat"))] + [t.chat_id for t, _ in store.topics()]:
+        settings.relay_chat = utils.get_peer_id(relay)
+    for chat_id in [settings.relay_chat] + [t.chat_id for t, _ in store.topics()]:
         try:
             await add_bot(chat_id)
         except Exception:
@@ -390,7 +372,7 @@ async def run() -> None:
     BOT_USERNAME[0] = bot_me.username
     await ensure_relay()
     await api.start(api.Deps(
-        client=client, store=store, archive_and_mute=archive_and_mute,
+        client=client, store=store, settings=settings, archive_and_mute=archive_and_mute,
         create_group=create_group, me=utils.get_display_name(me), bot=bot_me.username,
         set_muted=set_muted, dedup=dedup, reforward=reforward, unforward=unforward,
     ), api.load_token(os.path.join(HERE, ".api_token")))

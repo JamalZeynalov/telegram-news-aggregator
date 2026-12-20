@@ -50,6 +50,7 @@ from telethon.tl.types import Channel, InputChatUploadedPhoto, MessageActionChat
 
 import dedup
 import stats
+from settings import Settings
 from storage import Storage
 
 log = logging.getLogger("api")
@@ -66,6 +67,7 @@ activity: collections.deque = collections.deque(maxlen=60)
 class Deps:
     client: TelegramClient
     store: Storage
+    settings: Settings
     archive_and_mute: Callable[[Channel], Awaitable[None]]
     create_group: Callable[[str, str], Awaitable[int]]
     me: str
@@ -89,9 +91,7 @@ def make_app(d: Deps, token: str) -> web.Application:
     cache: dict = {"at": 0.0, "sources": []}
 
     def own_chat_ids() -> set[int]:
-        ids = {t.chat_id for t, _ in d.store.topics()}
-        extra = {d.store.get_setting(k) for k in ("control_chat", "relay_chat")}
-        return ids | {int(x) for x in extra if x}
+        return {t.chat_id for t, _ in d.store.topics()} | d.settings.own_chats
 
     async def sources(refresh: bool) -> list[dict]:
         if refresh or time.time() - cache["at"] > SOURCES_TTL:
@@ -143,40 +143,28 @@ def make_app(d: Deps, token: str) -> web.Application:
         })
 
     def dedup_state() -> dict:
-        return {
-            "mode": d.store.get_setting("dedup_mode") or dedup.DEFAULT_MODE,
-            "threshold": float(d.store.get_setting("dedup_threshold") or dedup.DEFAULT_THRESHOLD),
-            "recent_threshold": float(d.store.get_setting("dedup_recent_threshold")
-                                      or dedup.DEFAULT_RECENT_THRESHOLD),
-            "recent_minutes": dedup.RECENT_WINDOW // 60,
-            "alone": [int(t) for t in (d.store.get_setting("dedup_alone") or "").split(",") if t.strip()],
-        }
+        s = d.settings
+        return {"mode": s.dedup_mode, "threshold": s.dedup_threshold,
+                "recent_threshold": s.dedup_recent_threshold, "recent_minutes": dedup.RECENT_WINDOW // 60,
+                "alone": sorted(s.dedup_alone)}
 
     async def set_dedup(request):
         body = await request.json()
-        if "mode" in body:
-            if body["mode"] not in dedup.MODES:
-                return web.json_response({"error": "bad mode"}, status=400)
-            d.store.set_setting("dedup_mode", body["mode"])
+        try:
+            if "mode" in body:
+                d.settings.dedup_mode = body["mode"]
+        except ValueError:
+            return web.json_response({"error": "bad mode"}, status=400)
         if "threshold" in body:
-            d.store.set_setting("dedup_threshold", str(min(0.99, max(0.5, float(body["threshold"])))))
+            d.settings.dedup_threshold = float(body["threshold"])
         if "alone" in body:  # {"alone": {"topic_id": int, "on": bool}}: compare only inside the topic
-            alone = {int(t) for t in (d.store.get_setting("dedup_alone") or "").split(",") if t.strip()}
-            tid = int(body["alone"]["topic_id"])
-            alone = alone | {tid} if body["alone"].get("on") else alone - {tid}
-            d.store.set_setting("dedup_alone", ",".join(map(str, sorted(alone))))
+            d.settings.set_dedup_alone(int(body["alone"]["topic_id"]), bool(body["alone"].get("on")))
         if "recent_threshold" in body:
-            d.store.set_setting("dedup_recent_threshold",
-                                str(min(0.99, max(0.5, float(body["recent_threshold"])))))
+            d.settings.dedup_recent_threshold = float(body["recent_threshold"])
         return web.json_response(dedup_state())
 
     def ads_state() -> dict:
-        allowed = sorted(filter(None, (d.store.get_setting("ads_allowed") or "").split(",")))
-        return {"enabled": (d.store.get_setting("ads_filter") or "on") == "on", "allowed": allowed}
-
-    def allow_ads(targets) -> None:
-        allowed = set(filter(None, (d.store.get_setting("ads_allowed") or "").split(",")))
-        d.store.set_setting("ads_allowed", ",".join(sorted(allowed | set(targets))))
+        return {"enabled": d.settings.ads_enabled, "allowed": sorted(d.settings.ads_allowed)}
 
     def filters_state() -> dict:
         return {"categories": d.dedup.categories(), "keywords": d.dedup.keywords(), "ads": ads_state(),
@@ -185,13 +173,11 @@ def make_app(d: Deps, token: str) -> web.Application:
     async def set_ads(request):
         body = await request.json()
         if "enabled" in body:
-            d.store.set_setting("ads_filter", "on" if body["enabled"] else "off")
+            d.settings.ads_enabled = bool(body["enabled"])
         if body.get("allow"):
-            allow_ads([str(body["allow"]).strip()])
+            d.settings.allow_ads([body["allow"]])
         if body.get("disallow"):
-            allowed = set(filter(None, (d.store.get_setting("ads_allowed") or "").split(",")))
-            allowed.discard(str(body["disallow"]))
-            d.store.set_setting("ads_allowed", ",".join(sorted(allowed)))
+            d.settings.disallow_ads(str(body["disallow"]))
         return web.json_response(filters_state())
 
     async def posts(request):
@@ -245,7 +231,7 @@ def make_app(d: Deps, token: str) -> web.Application:
             if post["filter_cat"] and post["text"]:
                 await d.dedup.add_example(post["filter_cat"], "keep", post["text"])
             if post["ad_targets"]:  # not an ad: never flag these links again
-                allow_ads(post["ad_targets"].split(","))
+                d.settings.allow_ads(post["ad_targets"].split(","))
             fwd = await d.reforward(post)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
@@ -461,18 +447,14 @@ def make_app(d: Deps, token: str) -> web.Application:
                           "filtered": counts.get("filtered", 0)}}
 
     def stats_apart() -> int | None:
-        value = d.store.get_setting("stats_apart") or ""
-        topic = int(value) if value.isdigit() else None
-        return topic if topic in {t.id for t, _ in d.store.topics()} else None
+        return d.settings.stats_apart({t.id for t, _ in d.store.topics()})
 
     async def week_stats(request):
         tz = int(request.query.get("tz", 0)) if re.fullmatch(r"-?\d{1,4}", request.query.get("tz", "0")) else 0
         return web.json_response(stats.week(d.dedup.db, stats_apart(), tz))
 
     async def set_stats(request):
-        body = await request.json()
-        apart = body.get("apart")
-        d.store.set_setting("stats_apart", "" if apart is None else str(int(apart)))
+        d.settings.set_stats_apart((await request.json()).get("apart"))
         return web.json_response({"apart": stats_apart()})
 
     async def logs(request):
