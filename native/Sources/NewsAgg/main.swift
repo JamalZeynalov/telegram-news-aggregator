@@ -5,6 +5,7 @@ import UserNotifications
 /// Menu-bar-only app (LSUIElement): status icon, quick actions, and the admin window.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
+    private let menu = NSMenu()
     private let admin = AdminWindow()
     private let tunnel = Tunnel()
     private var health: Health?
@@ -16,9 +17,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.mainMenu = Self.editMenu()  // Cmd+C / Cmd+V / Cmd+A in the admin page
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let menu = NSMenu()
         menu.delegate = self
-        item.menu = menu
+        // The click opens the menu itself (see showMenu), not through item.menu, so the app can
+        // step back to menu-bar-only first and the menu shows over a full-screen app.
+        item.button?.target = self
+        item.button?.action = #selector(showMenu(_:))
+        item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         setIcon(ok: nil)
         admin.onLanguage = { [weak self] _ in self?.languageChanged() }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
@@ -163,6 +167,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // MARK: actions
+
+    @objc private func showMenu(_ sender: NSStatusBarButton) {
+        // While the admin window is open the app is a regular one, and a regular app that is not
+        // in front shows its menu on its own Space. A menu-bar-only app shows it where the click was.
+        let away = NSApp.activationPolicy() == .regular && !NSApp.isActive
+        if away { NSApp.setActivationPolicy(.accessory) }
+        sender.highlight(true)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 5), in: sender)
+        sender.highlight(false)
+        if away { NSApp.setActivationPolicy(.regular) }
+    }
 
     @objc private func openAdmin() { admin.show() }
 
