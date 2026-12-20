@@ -2,7 +2,7 @@ import time
 
 import reasons
 import stats
-from reasons import Kind, Reason
+from reasons import Reason
 
 RADAR = 7
 
@@ -45,16 +45,6 @@ def test_counts_statuses_and_reasons(dedup):
                                {"title": "Радар", "total": 2, "filtered": 2, "dup": 0}]
     assert sum(d["sent"] + d["filtered"] + d["dup"] for d in all_["days"]) == 10
     assert len(all_["days"]) == 7
-
-
-def test_posts_stored_before_reason_kinds_are_migrated(dedup):
-    for text in ("локація «Сумщина»", "прибрано з групи вручну", "замінив той самий пост без фото"):
-        dedup.db.execute("INSERT INTO posts (topic_id, ts, source_id, source_title, source_link, fwd_chat,"
-                         " fwd_msg, status, reason) VALUES (1, ?, 1, 'К', '', 0, 0, 'filtered', ?)",
-                         (time.time(), text))
-    dedup.migrate_reason_kinds()
-    kinds = dedup.db.execute("SELECT reason_kind, reason_detail FROM posts ORDER BY id").fetchall()
-    assert kinds == [(Kind.PLACE, "Сумщина"), (Kind.REMOVED, ""), (Kind.PHOTO_VERSION, "")]
 
 
 def test_a_topic_apart(dedup):

@@ -90,7 +90,6 @@ class Match:
     source_title: str
     fwd_chat: int
     fwd_msg: int
-    note_msg: int | None
 
 
 class Dedup:
@@ -99,62 +98,6 @@ class Dedup:
         self.models_dir = models_dir
         self.model = None
         self.model_loaded = asyncio.Event()  # set when loading ends, even if it failed
-        self.db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS posts (
-                id INTEGER PRIMARY KEY,
-                topic_id INTEGER NOT NULL,
-                ts REAL NOT NULL,
-                source_id INTEGER NOT NULL,
-                source_title TEXT NOT NULL,
-                source_link TEXT NOT NULL,
-                fwd_chat INTEGER NOT NULL,
-                fwd_msg INTEGER NOT NULL,
-                note_msg INTEGER,
-                vector BLOB,
-                phash INTEGER
-            );
-            CREATE INDEX IF NOT EXISTS posts_topic_ts ON posts(topic_id, ts);
-            CREATE TABLE IF NOT EXISTS categories (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                threshold REAL NOT NULL,
-                hits INTEGER NOT NULL DEFAULT 0,
-                created REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS examples (
-                id INTEGER PRIMARY KEY,
-                category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
-                polarity TEXT NOT NULL,      -- "block": stop posts like this; "keep": let these through
-                text TEXT NOT NULL,
-                vector BLOB NOT NULL,
-                created REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS category_off (   -- topics where a category does not apply
-                category_id INTEGER NOT NULL,
-                topic_id INTEGER NOT NULL,
-                PRIMARY KEY (category_id, topic_id)
-            );
-            CREATE TABLE IF NOT EXISTS filters (
-                id INTEGER PRIMARY KEY,
-                kind TEXT NOT NULL,          -- "semantic" | "keyword"
-                label TEXT NOT NULL,         -- keyword, or the start of the example post
-                vector BLOB,
-                created REAL NOT NULL,
-                hits INTEGER NOT NULL DEFAULT 0
-            );
-            """
-        )
-        cols = {r[1] for r in self.db.execute("PRAGMA table_info(posts)")}
-        for col, decl in (("text", "TEXT"), ("status", "TEXT NOT NULL DEFAULT 'sent'"),
-                          ("reason", "TEXT"), ("src_msgs", "TEXT"), ("filter_cat", "INTEGER"),
-                          ("dup_of", "INTEGER"), ("score", "REAL"),
-                          ("ad_targets", "TEXT"),  # set (maybe "") when the ad filter stopped it
-                          ("reason_kind", "TEXT"), ("reason_detail", "TEXT")):
-            if col not in cols:
-                self.db.execute(f"ALTER TABLE posts ADD COLUMN {col} {decl}")
-        self.migrate_old_filters()
-        self.migrate_reason_kinds()
         self.geo = geo.Places(db)
 
     # ---------- model ----------
@@ -228,14 +171,14 @@ class Dedup:
         else:
             where, args = "1", []
         rows = self.db.execute(
-            f"""SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash, ts, source_id, text
+            f"""SELECT id, source_title, fwd_chat, fwd_msg, vector, phash, ts, source_id, text
                FROM posts WHERE {where} AND ts>? AND status IN ('sent', 'similar')
                ORDER BY ts DESC""",
             (*args, time.time() - WINDOW),
         ).fetchall()
         now = time.time()
         best: Match | None = None
-        for pid, title, fchat, fmsg, note, vec, ph, ts, src, text in rows:
+        for pid, title, fchat, fmsg, vec, ph, ts, src, text in rows:
             if src == source_id:
                 # A channel posting the same picture again (often after deleting the first one).
                 # Only with the same caption: many channels reuse one banner for different news.
@@ -243,19 +186,19 @@ class Dedup:
                         and hamming(sig.phash, ph & (2**64 - 1)) <= IMAGE_MAX_DISTANCE):
                     score = 1 - hamming(sig.phash, ph & (2**64 - 1)) / 64
                     if not best or score > best.score:
-                        best = Match(pid, "image", score, title, fchat, fmsg, note)
+                        best = Match(pid, "image", score, title, fchat, fmsg)
                 continue
             if sig.phash is not None and ph is not None:
                 dist = hamming(sig.phash, ph & (2**64 - 1))
                 if dist <= IMAGE_MAX_DISTANCE:
                     score = 1 - dist / 64
                     if not best or score > best.score:
-                        best = Match(pid, "image", score, title, fchat, fmsg, note)
+                        best = Match(pid, "image", score, title, fchat, fmsg)
             if sig.vector is not None and vec is not None and len(sig.text) >= MIN_TEXT:
                 score = float(np.frombuffer(vec, dtype=np.float32) @ sig.vector)
                 bar = min(threshold, recent_threshold) if now - ts <= RECENT_WINDOW else threshold
                 if score >= bar and (not best or score > best.score):
-                    best = Match(pid, "text", score, title, fchat, fmsg, note)
+                    best = Match(pid, "text", score, title, fchat, fmsg)
         return best
 
     def photo_repost(self, topic_id: int, source_id: int, sig: Signature) -> dict | None:
@@ -309,10 +252,6 @@ class Dedup:
         self.db.execute("DELETE FROM posts WHERE ts<?", (time.time() - KEEP_POSTS,))
         self.db.commit()
         return cur.lastrowid
-
-    def set_note(self, post_id: int, note_msg: int) -> None:
-        self.db.execute("UPDATE posts SET note_msg=? WHERE id=?", (note_msg, post_id))
-        self.db.commit()
 
     # ---------- filters: never forward posts like these ----------
     #
@@ -531,28 +470,4 @@ class Dedup:
     def _set_reason(self, post_id: int, reason: Reason) -> None:
         self.db.execute("UPDATE posts SET reason=?, reason_kind=?, reason_detail=? WHERE id=?",
                         (reason.text, reason.kind.value, reason.detail, post_id))
-        self.db.commit()
-
-    def migrate_reason_kinds(self) -> None:
-        """Posts stored before reason_kind existed: read the kind back from the reason text."""
-        rows = self.db.execute(
-            "SELECT id, reason FROM posts WHERE reason IS NOT NULL AND reason_kind IS NULL").fetchall()
-        for pid, text in rows:
-            if parsed := reasons.parse_legacy(text):
-                self.db.execute("UPDATE posts SET reason_kind=?, reason_detail=? WHERE id=?",
-                                (parsed[0].value, parsed[1], pid))
-        self.db.commit()
-
-    def migrate_old_filters(self) -> None:
-        """The first version stored semantic filters next to keywords: move them into a category."""
-        old = self.db.execute("SELECT id, label, vector FROM filters WHERE kind='semantic'").fetchall()
-        if not old:
-            return
-        cid = self.category_id("Зниклі люди")
-        self.update_category(cid, threshold=0.55)
-        for fid, label, vec in old:
-            self.db.execute(
-                "INSERT INTO examples (category_id, polarity, text, vector, created) VALUES (?, 'block', ?, ?, ?)",
-                (cid, label, vec, time.time()))
-            self.db.execute("DELETE FROM filters WHERE id=?", (fid,))
         self.db.commit()

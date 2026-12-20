@@ -12,26 +12,10 @@ class Topic:
 
 
 class Storage:
-    def __init__(self, path: str):
-        self.db = sqlite3.connect(path)
-        self.db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
-            CREATE TABLE IF NOT EXISTS topics (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                chat_id INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS hidden (chat_id INTEGER PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS muted (chat_id INTEGER PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS routes (
-                channel_id INTEGER PRIMARY KEY,
-                title TEXT NOT NULL,
-                topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE
-            );
-            """
-        )
-        self.db.execute("PRAGMA foreign_keys = ON")
+    """Topics, routes, hidden and muted sources, settings (schema: database.py)."""
+
+    def __init__(self, db: sqlite3.Connection):
+        self.db = db
 
     # settings
     def get_setting(self, key: str) -> str | None:

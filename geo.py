@@ -5,7 +5,7 @@ the "allow" list. "з Київщини" (where a drone flies FROM) does not coun
 
 Places are matched by word stems, so declensions work: "харків" finds Харківщину,
 and Харкові / Харковом through the і→о variant added to every stem. When two stems fit a word the longest wins: Васильківка (block) beats
-Васильків (allow). DEFAULT_PLACES only seeds the database on the first run: after
+Васильків (allow). DEFAULT_PLACES only seeds the database on the first run (database.py): after
 that every place, stem and topic is edited from the admin page.
 """
 
@@ -131,31 +131,10 @@ def candidates(text: str) -> list[str]:
 
 
 class Places:
+    """The location filter's places and topics (schema and seed: database.py)."""
+
     def __init__(self, db: sqlite3.Connection):
         self.db = db
-        fresh = not db.execute("SELECT 1 FROM sqlite_master WHERE name='places'").fetchone()
-        db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS places (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                kind TEXT NOT NULL,          -- "block": stop posts about it; "allow": always keep
-                stems TEXT NOT NULL,         -- comma-separated word starts
-                hits INTEGER NOT NULL DEFAULT 0,
-                created REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS place_topics (topic_id INTEGER PRIMARY KEY);  -- where it applies
-            """
-        )
-        if fresh:
-            now = time.time()
-            db.executemany("INSERT INTO places (name, kind, stems, created) VALUES (?, ?, ?, ?)",
-                           [(n, k, ", ".join(parse_stems(s)), now) for n, k, s in DEFAULT_PLACES])
-            row = db.execute("SELECT id FROM topics WHERE name=? COLLATE NOCASE", (DEFAULT_TOPIC,)).fetchone() \
-                if db.execute("SELECT 1 FROM sqlite_master WHERE name='topics'").fetchone() else None
-            if row:
-                db.execute("INSERT INTO place_topics VALUES (?)", (row[0],))
-            db.commit()
         self._table = None
 
     # ---------- matching ----------

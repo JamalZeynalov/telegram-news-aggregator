@@ -30,6 +30,7 @@ from telethon.tl.types import (
 
 import ads
 import api
+import database
 import dedup as dd
 import reasons
 from reasons import Reason
@@ -55,10 +56,11 @@ client = TelegramClient(
     os.path.join(HERE, "account"), API_ID, API_HASH,
     flood_sleep_threshold=300, catch_up=True,
 )
-store = Storage(os.path.join(HERE, "aggregator.db"))
+db = database.connect(os.path.join(HERE, "aggregator.db"))
+store = Storage(db)
 settings = Settings(store)
 bot = TelegramClient(os.path.join(HERE, "bot"), API_ID, API_HASH)
-dedup = dd.Dedup(store.db, os.path.join(HERE, ".models"))
+dedup = dd.Dedup(db, os.path.join(HERE, ".models"))
 
 
 # ---------- forwarding ----------

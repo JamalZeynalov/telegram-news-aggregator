@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+import database
 import dedup as dd
 from storage import Storage
 
@@ -25,7 +26,7 @@ def unit(*xs) -> np.ndarray:
 
 @pytest.fixture
 def store():
-    return Storage(":memory:")
+    return Storage(database.connect(":memory:"))
 
 
 @pytest.fixture
