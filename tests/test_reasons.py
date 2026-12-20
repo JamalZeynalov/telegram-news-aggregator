@@ -33,3 +33,7 @@ def test_unknown_legacy_text():
     assert reasons.parse_legacy(None) is None
     assert reasons.parse_legacy("категорія «А» (90%)") == (Kind.CATEGORY, "А")
     assert reasons.parse_legacy("замінено версією з відео") == (Kind.REPLACED, "")
+
+
+def test_failed_forward_text():
+    assert Reason.failed("CHAT_WRITE_FORBIDDEN").text == "не вдалося переслати: CHAT_WRITE_FORBIDDEN"

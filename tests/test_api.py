@@ -145,3 +145,14 @@ def test_posts_and_stats(call, posts):
     assert body["scopes"]["all"]["filtered"] == 1
     _, body = call("POST", "/stats", {"apart": None})
     assert body == {"apart": None}
+
+
+def test_today_starts_at_the_viewers_midnight(call, posts, db):
+    import time
+    import stats
+    from conftest import remember
+    start = stats.day_start(time.time(), -120)
+    before, after = remember(posts, source=1), remember(posts, source=2)
+    db.execute("UPDATE posts SET ts=? WHERE id=?", (start - 10, before))
+    db.execute("UPDATE posts SET ts=? WHERE id=?", (start + 1, after))
+    assert call("GET", "/health?tz=-120")[1]["today"]["sent"] == 1

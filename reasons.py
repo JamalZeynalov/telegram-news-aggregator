@@ -16,6 +16,7 @@ class Kind(StrEnum):
     CATEGORY = "category"
     AD = "ad"
     REMOVED = "removed"              # you took a forwarded post out of its group
+    FAILED = "failed"                # Telegram refused to forward it; "✅ Це важливе" tries again
     # duplicates
     DUP = "dup"                      # hidden
     SIMILAR = "similar"              # forwarded anyway, flagged
@@ -49,6 +50,10 @@ class Reason:
         return cls(Kind.AD, signals)
 
     @classmethod
+    def failed(cls, error: str) -> "Reason":
+        return cls(Kind.FAILED, error[:200])
+
+    @classmethod
     def dup(cls, source: str, score: float) -> "Reason":
         return cls(Kind.DUP, source, score)
 
@@ -65,6 +70,7 @@ class Reason:
             Kind.CATEGORY: f"категорія «{self.detail}» ({pct})",
             Kind.AD: f"реклама: {self.detail}",
             Kind.REMOVED: "прибрано з групи вручну",
+            Kind.FAILED: f"не вдалося переслати: {self.detail}",
             Kind.DUP: f"як у «{self.detail}» ({pct})",
             Kind.SIMILAR: f"схоже на «{self.detail}» ({pct})",
             Kind.REPLACED: "замінено тим самим постом з фото",

@@ -7,7 +7,7 @@ POST /topics/delete    {"id": int}            the Telegram group stays
 POST /hide             {"source_id": int, "hidden": bool}   hide from the app only
 POST /leave            {"source_id": int}     leave the channel/group in Telegram
 GET  /                the admin page (no token needed; it asks the API with one)
-GET  /health  /logs?lines=50   POST /restart
+GET  /health?tz=  /logs?lines=50   POST /restart   (tz: JS getTimezoneOffset; "today" starts at its midnight)
 POST /mute             {"source_id": int, "muted": bool}    archive, silence, auto-read
 GET  /posts?topic=id   recent posts (sent, flagged, filtered), categories, keywords
 POST /posts/keep       {"post_id"}   filtered by mistake: teach the category, forward it
@@ -133,6 +133,12 @@ def make_app(d: Deps, token: str) -> web.Application:
     return app
 
 
+def _tz(request) -> int:
+    """The viewer's JS getTimezoneOffset(); the server's own when not given."""
+    tz = request.query.get("tz", "")
+    return int(tz) if re.fullmatch(r"-?\d{1,4}", tz) else -time.localtime().tm_gmtoff // 60
+
+
 def _topic(d: Deps, topic_id) -> Topic:
     topic = d.store.topic_by_id(int(topic_id))
     if not topic:
@@ -151,12 +157,11 @@ def _service_routes(d: Deps, started: float) -> list:
             "ok": d.telegram.is_connected(), "started_at": started, "uptime": time.time() - started,
             "rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / RSS_UNIT, 1),
             "last_post": d.activity[-1]["t"] if d.activity else None,
-            "dedup_mode": d.settings.dedup_mode, "today": today(),
+            "dedup_mode": d.settings.dedup_mode, "today": today(_tz(request)),
         })
 
-    def today() -> dict:
-        midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
-        counts = d.posts.status_counts(midnight)
+    def today(tz: int) -> dict:
+        counts = d.posts.status_counts(stats.day_start(time.time(), tz))
         return {"sent": counts.get("sent", 0) + counts.get("similar", 0),
                 "dup": counts.get("dup", 0) + counts.get("similar", 0),
                 "filtered": counts.get("filtered", 0)}
@@ -165,8 +170,7 @@ def _service_routes(d: Deps, started: float) -> list:
         return d.settings.stats_apart({t.id for t, _ in d.store.topics()})
 
     async def week(request):
-        tz = request.query.get("tz", "0")
-        return web.json_response(stats.week(d.posts.db, apart(), int(tz) if re.fullmatch(r"-?\d{1,4}", tz) else 0))
+        return web.json_response(stats.week(d.posts.db, apart(), _tz(request)))
 
     async def set_apart(request):
         d.settings.set_stats_apart((await request.json()).get("apart"))

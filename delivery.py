@@ -115,7 +115,13 @@ class Delivery:
             log.exception("dedup check failed")
 
         decision = decide(mode, blocked, match, repost)
-        fwd_id = await self.gateway.forward(topic.chat_id, post) if decision.forward else 0
+        fwd_id = 0
+        if decision.forward:
+            try:
+                fwd_id = await self.gateway.forward(topic.chat_id, post)
+            except Exception as e:  # keep it in the admin, where it can be forwarded again
+                log.exception("could not forward %s #%s", post.title, post.msg_ids[0])
+                decision = Decision("filtered", Reason.failed(str(e) or type(e).__name__), None, forward=False)
         new_id = None
         try:
             new_id = self.posts.remember(

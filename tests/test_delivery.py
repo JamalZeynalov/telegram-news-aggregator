@@ -114,3 +114,12 @@ def test_lower_bar_for_posts_minutes_apart(delivery, telegram, embedder, posts):
     deliver(delivery, incoming(source=200, msg_ids=(7,), text=other))
     assert statuses(posts)[1][0] == "dup"
     assert TEXT != other
+
+
+def test_a_post_telegram_refuses_stays_in_the_admin(delivery, telegram, posts):
+    async def refuse(chat_id, post):
+        raise RuntimeError("CHAT_WRITE_FORBIDDEN")
+    telegram.forward = refuse
+    deliver(delivery, incoming())
+    assert statuses(posts) == [("filtered", "не вдалося переслати: CHAT_WRITE_FORBIDDEN")]
+    assert telegram.read == [1] and not delivery.awaits_media(100, 1)

@@ -38,7 +38,8 @@ enum API {
     }
 
     static func health() async throws -> Health {
-        try JSONDecoder().decode(Health.self, from: try await request("/health"))
+        // "Today" starts at this Mac's midnight, not the server's.
+        try JSONDecoder().decode(Health.self, from: try await request("/health?tz=\(-TimeZone.current.secondsFromGMT() / 60)"))
     }
 
     static func setDedup(_ mode: String) async throws {

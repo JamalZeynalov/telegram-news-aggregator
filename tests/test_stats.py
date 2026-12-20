@@ -69,3 +69,11 @@ def test_days_follow_the_viewer_time_zone(db):
     kyiv = stats.week(db, None, tz_offset=-120)["scopes"]["all"]["days"]
     assert utc[-2]["sent"] == 1
     assert kyiv[-1]["sent"] == 1
+
+
+def test_day_start_is_the_viewers_midnight():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 20, 23, 30, tzinfo=timezone.utc).timestamp()
+    kyiv = stats.day_start(now, -120)  # 01:30 on the 21st in Kyiv
+    assert kyiv == datetime(2026, 12, 20, 22, 0, tzinfo=timezone.utc).timestamp()
+    assert stats.day_start(now, 0) == datetime(2026, 12, 20, tzinfo=timezone.utc).timestamp()

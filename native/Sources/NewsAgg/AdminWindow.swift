@@ -3,7 +3,8 @@ import WebKit
 import UniformTypeIdentifiers
 
 /// The admin page, served by the aggregator, in a native window. The token is
-/// injected as window.NEWSAGG before the page's script runs.
+/// injected as window.NEWSAGG before the page's script runs, and only into that page:
+/// any other site opens in the browser.
 final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     private var webView: WKWebView!
 
@@ -39,8 +40,9 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate,
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
         let token = Settings.token.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "")
+        let origin = Self.origin(Settings.serverURL)
         controller.addUserScript(WKUserScript(
-            source: "window.NEWSAGG = {token: \"\(token)\"};",
+            source: "if (location.origin === \"\(origin)\") window.NEWSAGG = {token: \"\(token)\"};",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.load(URLRequest(url: Settings.serverURL, cachePolicy: .reloadIgnoringLocalCacheData))
     }
@@ -58,11 +60,17 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate,
         window?.makeKeyAndOrderFront(nil)
     }
 
-    // Links to Telegram and elsewhere open in their own apps, never inside this window.
+    /// "http://127.0.0.1:18765": what JavaScript's location.origin says for the admin page.
+    static func origin(_ url: URL) -> String {
+        "\(url.scheme ?? "http")://\(url.host ?? "")" + (url.port.map { ":\($0)" } ?? "")
+    }
+
+    // Links to Telegram and elsewhere open in their own apps, never inside this window:
+    // a click, a redirect or a script, whatever leads the window away from the admin page.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if let url = action.request.url, action.navigationType == .linkActivated,
-           url.host != Settings.serverURL.host {
+        if let url = action.request.url, action.targetFrame?.isMainFrame != false,
+           !["about", "data", "blob"].contains(url.scheme ?? ""), Self.origin(url) != Self.origin(Settings.serverURL) {
             NSWorkspace.shared.open(url)
             return decisionHandler(.cancel)
         }
@@ -96,7 +104,7 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate,
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView.url?.host == Settings.serverURL.host { offline = false; retry?.cancel() }
+        if let url = webView.url, Self.origin(url) == Self.origin(Settings.serverURL) { offline = false; retry?.cancel() }
     }
 
     private func showOffline(_ error: Error) {

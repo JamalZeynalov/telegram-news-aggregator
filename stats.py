@@ -72,6 +72,11 @@ def _block(rows: list[dict], cats: dict[int, str], tz_offset: int, now: float) -
     }
 
 
+def day_start(now: float, tz_offset: int) -> float:
+    """When the viewer's day began. tz_offset: JS getTimezoneOffset(), minutes (UTC minus local)."""
+    return (now - tz_offset * 60) // 86400 * 86400 + tz_offset * 60
+
+
 def week(db: sqlite3.Connection, apart: int | None, tz_offset: int = 0) -> dict:
     """tz_offset: JS getTimezoneOffset() of the viewer, minutes (UTC minus local)."""
     now = time.time()
