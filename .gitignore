@@ -3,8 +3,8 @@
 *.session
 *.session-journal
 # local data
-aggregator.db
-aggregator.log
+aggregator.db*
+aggregator.log*
 # python
 .venv/
 __pycache__/
