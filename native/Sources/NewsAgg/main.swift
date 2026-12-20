@@ -301,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+Settings.language = Settings.language  // before AppKit reads the bundle: its name in this language
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

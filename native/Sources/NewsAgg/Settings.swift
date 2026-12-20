@@ -25,10 +25,15 @@ enum Settings {
         sshHost.isEmpty ? directURL : URL(string: "http://127.0.0.1:\(Tunnel.localPort)")!
     }
 
-    /// The app's and the admin page's language.
+    /// The app's and the admin page's language. macOS also gets it as the app's own
+    /// AppleLanguages: the app's name next to the Apple menu and system dialogs follow it
+    /// from the next launch.
     static var language: Language {
         get { Language(rawValue: d.string(forKey: "language") ?? "") ?? .uk }
-        set { d.set(newValue.rawValue, forKey: "language") }
+        set {
+            d.set(newValue.rawValue, forKey: "language")
+            d.set([newValue.rawValue], forKey: "AppleLanguages")
+        }
     }
 
     /// The admin page's colors.

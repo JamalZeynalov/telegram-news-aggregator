@@ -10,6 +10,9 @@
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <!-- The name next to the Apple menu follows the app's language: uk.lproj, en.lproj. -->
+  <key>CFBundleDevelopmentRegion</key><string>uk</string>
+  <key>CFBundleLocalizations</key><array><string>uk</string><string>en</string></array>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <!-- Menu bar only: no Dock icon, no app switcher entry. -->
   <key>LSUIElement</key><true/>

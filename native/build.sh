@@ -14,6 +14,7 @@ cp Info.plist "$APP/Contents/Info.plist"
 # Where this repo lives: the app reads .api_token from here on first run.
 /usr/libexec/PlistBuddy -c "Add :NewsAggRepo string $(cd .. && pwd)" "$APP/Contents/Info.plist"
 [ -f AppIcon.icns ] && cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp -R uk.lproj en.lproj "$APP/Contents/Resources/"   # the app's name in each language
 codesign --force --deep --sign - "$APP"   # ad-hoc: fine for apps built on this Mac
 
 if [ "${1:-}" = "--install" ]; then
