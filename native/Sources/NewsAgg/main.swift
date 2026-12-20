@@ -124,6 +124,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         language.submenu = languages
         menu.addItem(language)
+        let theme = NSMenuItem(title: t("Тема", "Theme"), action: nil, keyEquivalent: "")
+        let themes = NSMenu()
+        for th in Theme.allCases {
+            let mi = action(th.title, #selector(chooseTheme(_:)), key: "")
+            mi.representedObject = th.rawValue
+            mi.state = Settings.theme == th ? .on : .off
+            themes.addItem(mi)
+        }
+        theme.submenu = themes
+        menu.addItem(theme)
         let login = action(t("Запускати при вході", "Open at login"), #selector(toggleLogin), key: "")
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
@@ -162,6 +172,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Settings.language = lang
         admin.languageChanged()
         languageChanged()
+    }
+
+    @objc private func chooseTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let theme = Theme(rawValue: raw),
+              theme != Settings.theme else { return }
+        Settings.theme = theme
+        admin.themeChanged()
     }
 
     /// Everything the app shows that is not rebuilt on its own (the status menu is, every time it opens).

@@ -35,7 +35,7 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate,
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.setValue(false, forKey: "drawsBackground")  // no white flash before the dark page paints
-        window?.backgroundColor = NSColor(red: 0.043, green: 0.078, blue: 0.2, alpha: 1)
+        window?.backgroundColor = Settings.theme.background
         window?.contentView = webView
         reload()
     }
@@ -45,14 +45,14 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate,
         webView.load(URLRequest(url: Settings.serverURL, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
-    /// The token and the language, for the admin page only, before its script runs.
+    /// The token, the language and the theme, for the admin page only, before its script runs.
     private func injectSettings() {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
         let token = Settings.token.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "")
         let origin = Self.origin(Settings.serverURL)
         controller.addUserScript(WKUserScript(
-            source: "if (location.origin === \"\(origin)\") window.NEWSAGG = {token: \"\(token)\", lang: \"\(Settings.language.rawValue)\"};",
+            source: "if (location.origin === \"\(origin)\") window.NEWSAGG = {token: \"\(token)\", lang: \"\(Settings.language.rawValue)\", theme: \"\(Settings.theme.rawValue)\"};",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
@@ -63,13 +63,26 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate,
         webView.evaluateJavaScript("typeof i18n !== 'undefined' && i18n.set('\(Settings.language.rawValue)')")
     }
 
-    // The page's UA/EN buttons: {lang: "uk" | "en"}, accepted from the admin page only.
+    /// The menu switched the theme: the open page follows without reloading.
+    func themeChanged() {
+        injectSettings()
+        window?.backgroundColor = Settings.theme.background
+        webView.evaluateJavaScript("typeof setTheme === 'function' && setTheme('\(Settings.theme.rawValue)', true)")
+    }
+
+    // The page's UA/EN buttons and theme select: {lang: "uk" | "en"} or {theme: "navy" | …},
+    // accepted from the admin page only.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         let o = message.frameInfo.securityOrigin
         let from = "\(o.protocol)://\(o.host)" + (o.port == 0 ? "" : ":\(o.port)")
         guard message.frameInfo.isMainFrame, from == Self.origin(Settings.serverURL),
-              let body = message.body as? [String: Any], let raw = body["lang"] as? String,
-              let lang = Language(rawValue: raw), lang != Settings.language else { return }
+              let body = message.body as? [String: Any] else { return }
+        if let raw = body["theme"] as? String, let theme = Theme(rawValue: raw), theme != Settings.theme {
+            Settings.theme = theme
+            injectSettings()
+            window?.backgroundColor = theme.background
+        }
+        guard let raw = body["lang"] as? String, let lang = Language(rawValue: raw), lang != Settings.language else { return }
         Settings.language = lang
         injectSettings()
         window?.title = t("Агрегатор новин", "News aggregator")
@@ -146,12 +159,13 @@ final class AdminWindow: NSWindowController, WKNavigationDelegate, WKUIDelegate,
         }
         retry = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: item)
+        let c = Settings.theme.colors
         let html = """
-        <body style="background:#0b1433;color:#eef1ff;font:15px -apple-system;display:grid;place-items:center;height:90vh;text-align:center">
-        <div><h2>\(t("Агрегатор недоступний", "The aggregator is unreachable"))</h2><p style="color:#9aa6d6">\(Settings.serverURL.absoluteString)<br>
+        <body style="background:\(c.bg);color:\(c.ink);font:15px -apple-system;display:grid;place-items:center;height:90vh;text-align:center">
+        <div><h2>\(t("Агрегатор недоступний", "The aggregator is unreachable"))</h2><p style="color:\(c.mute)">\(Settings.serverURL.absoluteString)<br>
         \(t("Перевір, що сервер працює і є інтернет. Пробую знову кожні кілька секунд…",
              "Check that the server is running and you are online. Trying again every few seconds…"))</p>
-        <p style="color:#9aa6d6;font-size:12px">\(error.localizedDescription)</p></div></body>
+        <p style="color:\(c.mute);font-size:12px">\(error.localizedDescription)</p></div></body>
         """
         webView.loadHTMLString(html, baseURL: nil)
     }

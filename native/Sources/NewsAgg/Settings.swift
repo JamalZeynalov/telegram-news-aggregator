@@ -31,6 +31,12 @@ enum Settings {
         set { d.set(newValue.rawValue, forKey: "language") }
     }
 
+    /// The admin page's colors.
+    static var theme: Theme {
+        get { Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .navy }
+        set { d.set(newValue.rawValue, forKey: "theme") }
+    }
+
     /// Saved token, or on first run the one the local aggregator wrote.
     static var token: String {
         get {
