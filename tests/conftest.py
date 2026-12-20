@@ -84,3 +84,71 @@ def filters(db, embedder, places):
 @pytest.fixture
 def posts(db):
     return Posts(db)
+
+
+@pytest.fixture
+def settings(store):
+    from settings import Settings
+    return Settings(store)
+
+
+class FakeMessage:
+    """Just what delivery and the ad check read from a Telegram message."""
+
+    def __init__(self, msg_id: int, text: str = "", photo: bool = False):
+        self.id, self.message, self.photo = msg_id, text, photo
+        self.media = photo or None
+        self.buttons = None
+        self.grouped_id = None
+
+    def get_entities_text(self):
+        return []
+
+
+def incoming(source=100, msg_ids=(1,), text=TEXT, photo=False, bare=None):
+    from delivery import Incoming
+    messages = [FakeMessage(i, text if n == 0 else "", photo) for n, i in enumerate(msg_ids)]
+    return Incoming(source_id=source, title=f"Канал {source}", username=f"chan{source}",
+                    link=f"https://t.me/chan{source}/{msg_ids[0]}", msg_ids=list(msg_ids), text=text,
+                    bare=(len(msg_ids) == 1 and not photo) if bare is None else bare,
+                    messages=messages, chat=object())
+
+
+class FakeTelegram:
+    """Records what would be said to Telegram."""
+
+    def __init__(self):
+        self.forwarded: list[tuple[int, int]] = []   # (group, first message id)
+        self.removed: list[tuple[int, int, int]] = []  # (group, copy id, size)
+        self.read: list[int] = []
+        self.photos: dict[int, bytes] = {}           # first message id -> picture
+        self.stored: dict[tuple[int, tuple], object] = {}
+        self.next_id = 500
+
+    async def forward(self, chat_id, post):
+        self.next_id += 1
+        self.forwarded.append((chat_id, post.msg_ids[0]))
+        return self.next_id
+
+    async def unforward(self, chat_id, msg_id, size=1):
+        self.removed.append((chat_id, msg_id, size))
+
+    async def photo(self, post):
+        return self.photos.get(post.msg_ids[0])
+
+    async def history(self, post):
+        return []
+
+    async def mark_read(self, post):
+        self.read.append(post.msg_ids[-1])
+
+    async def fetch(self, source_id, msg_ids):
+        return incoming(source=source_id, msg_ids=tuple(msg_ids))
+
+    async def text_of(self, link):
+        return "Повітряна тривога в області"
+
+
+@pytest.fixture
+def telegram():
+    return FakeTelegram()

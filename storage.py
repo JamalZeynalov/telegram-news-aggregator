@@ -16,6 +16,7 @@ class Storage:
 
     def __init__(self, db: sqlite3.Connection):
         self.db = db
+        self._muted: frozenset[int] | None = None  # read on every incoming message
 
     # settings
     def get_setting(self, key: str) -> str | None:
@@ -110,8 +111,10 @@ class Storage:
             self.db.execute("DELETE FROM hidden WHERE chat_id=?", (chat_id,))
         self.db.commit()
 
-    def muted_ids(self) -> set[int]:
-        return {r[0] for r in self.db.execute("SELECT chat_id FROM muted")}
+    def muted_ids(self) -> frozenset[int]:
+        if self._muted is None:
+            self._muted = frozenset(r[0] for r in self.db.execute("SELECT chat_id FROM muted"))
+        return self._muted
 
     def set_muted(self, chat_id: int, muted: bool) -> None:
         if muted:
@@ -121,6 +124,7 @@ class Storage:
         else:
             self.db.execute("DELETE FROM muted WHERE chat_id=?", (chat_id,))
         self.db.commit()
+        self._muted = None
 
     def routed_ids(self) -> set[int]:
         return {r[0] for r in self.db.execute("SELECT channel_id FROM routes")}

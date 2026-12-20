@@ -1,12 +1,13 @@
 """The HTTP contract the admin page relies on, with Telegram replaced by a stub."""
 
 import asyncio
+import collections
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 import api
-from settings import Settings
+from moderation import Moderation
 
 TOKEN = "secret"
 
@@ -15,21 +16,34 @@ class StubTelegram:
     def is_connected(self):
         return True
 
-    async def iter_dialogs(self):
-        return
-        yield
+    async def dialogs(self, refresh, exclude):
+        return [d for d in [{"id": -100500, "title": "Канал", "kind": "channel", "username": "chan",
+                             "archived": False}] if d["id"] not in exclude]
 
+    async def follow(self, chat_id):
+        return "Канал"
 
-async def noop(*_args):
-    return None
+    async def set_muted(self, chat_id, on):
+        pass
+
+    async def leave(self, chat_id):
+        pass
+
+    async def create_group(self, title, about):
+        return -1009
+
+    async def group_photo(self, chat_id):
+        return None
+
+    async def set_group_photo(self, chat_id, image):
+        return "data:image/jpeg;base64,"
 
 
 @pytest.fixture
-def deps(store, posts, filters, places):
-    return api.Deps(client=StubTelegram(), store=store, settings=Settings(store),
-                    archive_and_mute=noop, create_group=noop, me="Я", bot="bot",
-                    set_muted=noop, posts=posts, filters=filters, places=places,
-                    reforward=noop, unforward=noop)
+def deps(store, settings, posts, filters, places, telegram):
+    return api.Deps(telegram=StubTelegram(), store=store, settings=settings, posts=posts, filters=filters,
+                    places=places, moderation=Moderation(store, posts, filters, places, settings, telegram),
+                    activity=collections.deque(), me="Я", bot="bot")
 
 
 @pytest.fixture
@@ -57,7 +71,27 @@ def test_state(call, store):
     status, state = call("GET", "/state")
     assert status == 200
     assert state["topics"] == [{"id": 1, "name": "Новини", "count": 0}]
-    assert state["dedup"]["mode"] == "shadow" and state["sources"] == []
+    assert state["dedup"]["mode"] == "shadow"
+    assert state["sources"] == [{"id": -100500, "title": "Канал", "kind": "channel", "username": "chan",
+                                 "archived": False, "topic_id": None, "hidden": False, "muted": False}]
+
+
+def test_sources_and_topics(call, store):
+    status, body = call("POST", "/topics", {"name": "Новини"})
+    assert status == 200 and store.topic("Новини").chat_id == -1009
+    assert call("POST", "/topics", {"name": "Новини"})[0] == 409
+    assert call("POST", "/topics", {"name": " "})[0] == 400
+    tid = body["id"]
+    assert call("POST", "/route", {"source_id": -100500, "topic_id": tid})[0] == 200
+    assert store.route(-100500).id == tid
+    assert call("POST", "/route", {"source_id": -100500, "topic_id": 99})[0] == 404
+    call("POST", "/mute", {"source_id": -100500, "muted": True})
+    assert -100500 in store.muted_ids() and store.route(-100500) is None
+    call("POST", "/mute", {"source_id": -100500, "muted": False})
+    assert -100500 not in store.muted_ids()
+    assert call("GET", f"/topics/photo?id={tid}") == (200, {"photo": None})
+    assert call("POST", "/topics/photo", {"id": tid, "image": "data:image/png;base64,"})[0] == 200
+    assert call("POST", "/leave", {"source_id": -100500}) == (200, {"ok": True})
 
 
 def test_dedup_settings(call):
