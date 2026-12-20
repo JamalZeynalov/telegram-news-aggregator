@@ -4,6 +4,7 @@
 
 | Що | Команда |
 |---|---|
+| Тести перед деплоєм (~1 с) | `.venv/bin/python -m pytest -q` |
 | Викотити зміни коду на сервер (~30 с) | `deploy/deploy.sh` |
 | Перезібрати застосунок (~1 хв) | `native/build.sh --install` |
 | Лог | `ssh newsagg 'tail -50 newsagg/aggregator.log'` |
