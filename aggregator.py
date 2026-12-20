@@ -32,8 +32,12 @@ import ads
 import api
 import database
 import dedup as dd
+import geo
 import reasons
 from reasons import Reason
+from embedder import Embedder
+from filters import Filters
+from posts import Posts
 from settings import Settings
 from storage import Storage, Topic
 
@@ -60,7 +64,10 @@ db = database.connect(os.path.join(HERE, "aggregator.db"))
 store = Storage(db)
 settings = Settings(store)
 bot = TelegramClient(os.path.join(HERE, "bot"), API_ID, API_HASH)
-dedup = dd.Dedup(db, os.path.join(HERE, ".models"))
+embedder = Embedder(os.path.join(HERE, ".models"))
+places = geo.Places(db)
+filters = Filters(db, embedder, places)
+posts = Posts(db)
 
 
 # ---------- forwarding ----------
@@ -140,8 +147,25 @@ async def forward(topic: Topic, chat, messages) -> int:
         return (sent[0] if isinstance(sent, list) else sent).id
 
 
+async def signature(messages) -> dd.Signature:
+    """What the post is compared by: its cleaned text, the text's vector, the first photo's hash."""
+    sig = dd.Signature(text=dd.clean_text("\n".join(m.message for m in messages if m.message)))
+    try:
+        sig.vector = await embedder.embed(sig.text)
+    except Exception:
+        log.exception("embed failed")
+    photo = next((m.photo for m in messages if m.photo), None)
+    if photo:
+        try:
+            sizes = [s for s in photo.sizes if getattr(s, "type", "") in ("m", "x", "s")]
+            sig.phash = dd.phash(await client.download_media(photo, file=bytes, thumb=sizes[0] if sizes else -1))
+        except Exception:
+            log.exception("image hash failed")
+    return sig
+
+
 async def deliver(topic: Topic, chat, messages) -> None:
-    if dedup.seen(topic.id, chat.id, messages[0].id):
+    if posts.seen(topic.id, chat.id, messages[0].id):
         log.info("skip replayed %s #%s", utils.get_display_name(chat), messages[0].id)
         return
     title = utils.get_display_name(chat)
@@ -156,12 +180,12 @@ async def deliver(topic: Topic, chat, messages) -> None:
         log.exception("ad check failed")
     blocked = Reason.ad(ad.summary()) if ad else None
     try:
-        sig = await dedup.signature(client, messages)
-        blocked = blocked or dedup.check_filters(raw_text, sig, topic.id)
+        sig = await signature(messages)
+        blocked = blocked or filters.check(raw_text, sig.vector, topic.id)
         if not blocked:
-            repost = dedup.photo_repost(topic.id, chat.id, sig)
+            repost = dd.text_version(posts, topic.id, chat.id, sig)
         if not blocked and not repost and mode != "off":
-            match = dedup.find(topic.id, chat.id, sig, settings.dedup_threshold,
+            match = dd.find(posts, topic.id, chat.id, sig, settings.dedup_threshold,
                                settings.dedup_recent_threshold, settings.dedup_alone)
     except Exception:
         log.exception("dedup check failed")
@@ -181,7 +205,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
     score = blocked.score if blocked else match.score if match else None
     new_id = None
     try:
-        new_id = dedup.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig,
+        new_id = posts.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig,
                        raw_text=raw_text, status=status, reason=reason,
                        src_msgs=",".join(str(m.id) for m in messages),
                        dup_of=match.post_id if match else None, score=score,
@@ -193,9 +217,9 @@ async def deliver(topic: Topic, chat, messages) -> None:
         bare[(chat.id, m0.id)] = (time.time(), new_id, topic.chat_id, fwd_id)
     if repost and fwd_id:
         try:
-            await unforward(repost)
+            await unforward(posts.post(repost.id))
             if new_id:
-                dedup.mark_replaced(repost["id"], new_id)
+                posts.mark_replaced(repost.id, new_id)
         except Exception:
             log.exception("could not remove the post without a photo")
 
@@ -253,7 +277,7 @@ async def on_edit(event):
         fwd = await forward(topic, chat, [msg])
         await unforward({"fwd_chat": fwd_chat, "fwd_msg": old_fwd, "src_msgs": str(msg.id)})
         if post_id:
-            dedup.set_forwarded(post_id, fwd)
+            posts.set_forwarded(post_id, fwd)
         log.info("%s #%s got media by an edit: replaced the copy in %s", utils.get_display_name(chat), msg.id, topic.name)
     except Exception:
         log.exception("could not replace the post that got media by an edit")
@@ -375,9 +399,10 @@ async def run() -> None:
     await api.start(api.Deps(
         client=client, store=store, settings=settings, archive_and_mute=archive_and_mute,
         create_group=create_group, me=utils.get_display_name(me), bot=bot_me.username,
-        set_muted=set_muted, dedup=dedup, reforward=reforward, unforward=unforward,
+        set_muted=set_muted, posts=posts, filters=filters, places=places,
+        reforward=reforward, unforward=unforward,
     ), api.load_token(os.path.join(HERE, ".api_token")))
-    asyncio.create_task(dedup.load_model())
+    asyncio.create_task(embedder.load())
     log.info("Listening; the bot @%s posts into the groups", bot_me.username)
     await asyncio.gather(client.run_until_disconnected(), bot.run_until_disconnected())
 

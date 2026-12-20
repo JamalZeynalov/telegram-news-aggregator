@@ -50,6 +50,9 @@ from telethon.tl.types import Channel, InputChatUploadedPhoto, MessageActionChat
 
 import dedup
 import stats
+from filters import Filters
+from geo import Places
+from posts import Posts
 from settings import Settings
 from storage import Storage
 
@@ -73,7 +76,9 @@ class Deps:
     me: str
     bot: str
     set_muted: Callable[[object, bool], Awaitable[None]]
-    dedup: "dedup.Dedup"
+    posts: Posts
+    filters: Filters
+    places: Places
     reforward: Callable[[dict], Awaitable[int]]
     unforward: Callable[[dict], Awaitable[None]]
 
@@ -167,8 +172,8 @@ def make_app(d: Deps, token: str) -> web.Application:
         return {"enabled": d.settings.ads_enabled, "allowed": sorted(d.settings.ads_allowed)}
 
     def filters_state() -> dict:
-        return {"categories": d.dedup.categories(), "keywords": d.dedup.keywords(), "ads": ads_state(),
-                "places": d.dedup.geo.all(), "place_topics": d.dedup.geo.topics()}
+        return {"categories": d.filters.categories(), "keywords": d.filters.keywords(), "ads": ads_state(),
+                "places": d.places.all(), "place_topics": d.places.topics()}
 
     async def set_ads(request):
         body = await request.json()
@@ -182,9 +187,9 @@ def make_app(d: Deps, token: str) -> web.Application:
 
     async def posts(request):
         topic = request.query.get("topic")
-        posts = d.dedup.recent_posts(int(topic) if topic else None)
+        posts = d.posts.recent(int(topic) if topic else None)
         return web.json_response({
-            "posts": posts, "originals": d.dedup.originals(posts),
+            "posts": posts, "originals": d.posts.originals(posts),
             **filters_state(), "dedup": dedup_state()})
 
     async def text_from_link(link: str) -> str:
@@ -202,80 +207,80 @@ def make_app(d: Deps, token: str) -> web.Application:
         body = await request.json()
         try:
             cid = int(body["category_id"]) if body.get("category_id") else \
-                d.dedup.category_id(str(body.get("category", "")))
+                d.filters.category_id(str(body.get("category", "")))
             if body.get("post_id"):
-                text = (d.dedup.post(int(body["post_id"])) or {}).get("text") or ""
+                text = (d.posts.post(int(body["post_id"])) or {}).get("text") or ""
             elif body.get("link"):
                 text = await text_from_link(str(body["link"]))
             else:
                 text = str(body.get("text", ""))
-            await d.dedup.add_example(cid, body.get("polarity", "block"), text)
+            await d.filters.add_example(cid, body.get("polarity", "block"), text)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
         removed = False
         if body.get("post_id") and body.get("polarity", "block") == "block":
             removed = await drop_from_group(int(body["post_id"]))
             if removed:
-                d.dedup.mark_removed(int(body["post_id"]), cid)
-        preview = d.dedup.preview(cid)
+                d.posts.mark_removed(int(body["post_id"]), cid)
+        preview = d.filters.preview(cid, d.posts.with_vectors())
         return web.json_response({"category_id": cid, "removed": removed,
                                   "would_stop": sum(p["stopped"] for p in preview), **filters_state()})
 
     async def keep_post(request):
         """A filtered post was important: teach its category and forward it now."""
         post_id = int((await request.json())["post_id"])
-        post = d.dedup.post(post_id)
+        post = d.posts.post(post_id)
         if not post:
             return web.json_response({"error": "пост не знайдено"}, status=404)
         try:
             if post["filter_cat"] and post["text"]:
-                await d.dedup.add_example(post["filter_cat"], "keep", post["text"])
+                await d.filters.add_example(post["filter_cat"], "keep", post["text"])
             if post["ad_targets"]:  # not an ad: never flag these links again
                 d.settings.allow_ads(post["ad_targets"].split(","))
             fwd = await d.reforward(post)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
-        d.dedup.mark_sent(post_id, fwd)
+        d.posts.mark_sent(post_id, fwd)
         return web.json_response({"ok": True})
 
     async def preview(request):
         q = request.query
         thr = float(q["threshold"]) if q.get("threshold") else None
-        return web.json_response({"posts": d.dedup.preview(int(q["id"]), thr)})
+        return web.json_response({"posts": d.filters.preview(int(q["id"]), d.posts.with_vectors(), thr)})
 
     async def update_category(request):
         body = await request.json()
-        d.dedup.update_category(int(body["id"]), body.get("name"),
+        d.filters.update_category(int(body["id"]), body.get("name"),
                                 float(body["threshold"]) if "threshold" in body else None)
         return web.json_response(filters_state())
 
     async def category_topic(request):
         body = await request.json()
-        d.dedup.set_category_topic(int(body["id"]), int(body["topic_id"]), bool(body["on"]))
+        d.filters.set_category_topic(int(body["id"]), int(body["topic_id"]), bool(body["on"]))
         return web.json_response(filters_state())
 
     async def delete_category(request):
-        d.dedup.delete_category(int((await request.json())["id"]))
+        d.filters.delete_category(int((await request.json())["id"]))
         return web.json_response(filters_state())
 
     async def delete_example(request):
-        d.dedup.delete_example(int((await request.json())["id"]))
+        d.filters.delete_example(int((await request.json())["id"]))
         return web.json_response(filters_state())
 
     async def add_keyword(request):
         try:
-            d.dedup.add_keyword(str((await request.json()).get("text", "")))
+            d.filters.add_keyword(str((await request.json()).get("text", "")))
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
         return web.json_response(filters_state())
 
     async def delete_keyword(request):
-        d.dedup.delete_keyword(int((await request.json())["id"]))
+        d.filters.delete_keyword(int((await request.json())["id"]))
         return web.json_response(filters_state())
 
     async def drop_from_group(post_id: int) -> bool:
         """You marked a forwarded post as unwanted: delete the bot's copy, keep it here."""
-        post = d.dedup.post(post_id)
+        post = d.posts.post(post_id)
         if not (post and post["status"] in ("sent", "similar") and post["fwd_msg"]):
             return False
         try:
@@ -286,16 +291,16 @@ def make_app(d: Deps, token: str) -> web.Application:
         return True
 
     def place_stops() -> int:
-        return sum(p["stopped"] for p in d.dedup.geo.preview())
+        return sum(p["stopped"] for p in d.places.preview(d.posts.texts_in(d.places.topics())))
 
     async def place_suggest(request):
-        post = d.dedup.post(int(request.query["post_id"])) or {}
-        return web.json_response({"chips": d.dedup.geo.suggest(post.get("text") or "")})
+        post = d.posts.post(int(request.query["post_id"])) or {}
+        return web.json_response({"chips": d.places.suggest(post.get("text") or "")})
 
     async def add_place(request):
         body = await request.json()
         try:
-            pid = d.dedup.geo.add(str(body.get("name", "")), str(body.get("kind", "block")), str(body.get("stems") or ""))
+            pid = d.places.add(str(body.get("name", "")), str(body.get("kind", "block")), str(body.get("stems") or ""))
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
         removed = False
@@ -303,28 +308,28 @@ def make_app(d: Deps, token: str) -> web.Application:
             post_id = int(body["post_id"])
             removed = await drop_from_group(post_id)
             if removed:
-                d.dedup.mark_removed(post_id, None)
+                d.posts.mark_removed(post_id, None)
         return web.json_response({"id": pid, "removed": removed, "would_stop": place_stops(), **filters_state()})
 
     async def update_place(request):
         body = await request.json()
         try:
-            d.dedup.geo.update(int(body["id"]), body.get("name"), body.get("kind"), body.get("stems"))
+            d.places.update(int(body["id"]), body.get("name"), body.get("kind"), body.get("stems"))
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
         return web.json_response({"would_stop": place_stops(), **filters_state()})
 
     async def delete_place(request):
-        d.dedup.geo.delete(int((await request.json())["id"]))
+        d.places.delete(int((await request.json())["id"]))
         return web.json_response({"would_stop": place_stops(), **filters_state()})
 
     async def place_topic(request):
         body = await request.json()
-        d.dedup.geo.set_topic(int(body["topic_id"]), bool(body["on"]))
+        d.places.set_topic(int(body["topic_id"]), bool(body["on"]))
         return web.json_response(filters_state())
 
     async def place_preview(request):
-        return web.json_response({"posts": d.dedup.geo.preview()})
+        return web.json_response({"posts": d.places.preview(d.posts.texts_in(d.places.topics()))})
 
     async def route(request):
         body = await request.json()
@@ -440,8 +445,7 @@ def make_app(d: Deps, token: str) -> web.Application:
 
     def today_stats() -> dict:
         midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
-        counts = dict(d.dedup.db.execute(
-            "SELECT status, COUNT(*) FROM posts WHERE ts>=? GROUP BY status", (midnight,)).fetchall())
+        counts = d.posts.status_counts(midnight)
         return {"today": {"sent": counts.get("sent", 0) + counts.get("similar", 0),
                           "dup": counts.get("dup", 0) + counts.get("similar", 0),
                           "filtered": counts.get("filtered", 0)}}
@@ -451,7 +455,7 @@ def make_app(d: Deps, token: str) -> web.Application:
 
     async def week_stats(request):
         tz = int(request.query.get("tz", 0)) if re.fullmatch(r"-?\d{1,4}", request.query.get("tz", "0")) else 0
-        return web.json_response(stats.week(d.dedup.db, stats_apart(), tz))
+        return web.json_response(stats.week(d.posts.db, stats_apart(), tz))
 
     async def set_stats(request):
         d.settings.set_stats_apart((await request.json()).get("apart"))

@@ -25,10 +25,11 @@ async def noop(*_args):
 
 
 @pytest.fixture
-def deps(store, dedup):
+def deps(store, posts, filters, places):
     return api.Deps(client=StubTelegram(), store=store, settings=Settings(store),
                     archive_and_mute=noop, create_group=noop, me="Я", bot="bot",
-                    set_muted=noop, dedup=dedup, reforward=noop, unforward=noop)
+                    set_muted=noop, posts=posts, filters=filters, places=places,
+                    reforward=noop, unforward=noop)
 
 
 @pytest.fixture
@@ -99,10 +100,10 @@ def test_places(call):
     assert call("POST", "/places", {"name": "Х", "kind": "block"})[0] == 400
 
 
-def test_posts_and_stats(call, dedup):
+def test_posts_and_stats(call, posts):
     import dedup as dd
     from reasons import Reason
-    dedup.remember(1, 100, "Канал", "https://t.me/c/1", -1001, 5, dd.Signature(text=""),
+    posts.remember(1, 100, "Канал", "https://t.me/c/1", -1001, 5, dd.Signature(text=""),
                    raw_text="Новина", status="filtered", reason=Reason.keyword("казино"))
     _, body = call("GET", "/posts")
     assert body["posts"][0]["reason"] == "ключове слово «казино»"

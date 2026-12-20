@@ -130,26 +130,22 @@ def candidates(text: str) -> list[str]:
     return out
 
 
-class Places:
-    """The location filter's places and topics (schema and seed: database.py)."""
+Place = tuple[int, str, str, str]  # (id, name, kind, the word in the text)
 
-    def __init__(self, db: sqlite3.Connection):
-        self.db = db
-        self._table = None
 
-    # ---------- matching ----------
+class PlaceMatcher:
+    """Finds places in a text. Built from the place list; no database."""
 
-    def _stems(self) -> list[tuple[str, int, str, str]]:
-        if self._table is None:
-            rows = []
-            for pid, name, kind, stems in self.db.execute("SELECT id, name, kind, stems FROM places"):
-                for s in parse_stems(stems):
-                    rows += [(v, pid, name, kind) for v in variants(s)]
-            self._table = sorted(rows, key=lambda r: -len(r[0]))
-        return self._table
+    def __init__(self, places: list[tuple[int, str, str, str]]):  # (id, name, kind, stems)
+        rows = []
+        for pid, name, kind, stems in places:
+            for s in parse_stems(stems):
+                rows += [(v, pid, name, kind) for v in variants(s)]
+        self._table = sorted(rows, key=lambda r: -len(r[0]))  # the longest stem wins
+        self._multi = [r for r in self._table if " " in r[0]]   # "кривий ріг"
 
-    def find(self, text: str) -> list[tuple[int, str, str, str]]:
-        """(place id, name, kind, the word) for every place named in the text.
+    def find(self, text: str) -> list[Place]:
+        """Every place named in the text.
 
         Under a "Черкащина:" header (a region from the block list) the places that follow
         belong to that region, so an allow name there is a namesake: "Корсунь-Шевченківський"
@@ -166,18 +162,16 @@ class Places:
             out += found
         return out
 
-    def _find_line(self, low: str) -> list[tuple[int, str, str, str]]:
-        table = self._stems()
-        multi = [r for r in table if " " in r[0]]
+    def _find_line(self, low: str) -> list[Place]:
         out, prev = [], ""
         for m in WORD.finditer(low):
             w = m.group(0)
-            for s, pid, name, kind in multi:  # "кривий ріг"
+            for s, pid, name, kind in self._multi:
                 if low.startswith(s, m.start()):
                     out.append((pid, name, kind, s))
                     break
             else:
-                for s, pid, name, kind in table:
+                for s, pid, name, kind in self._table:
                     if " " not in s and w.startswith(s):
                         if not (kind == "allow" and prev in ORIGIN):
                             out.append((pid, name, kind, w))
@@ -192,17 +186,12 @@ class Places:
         allow = list(dict.fromkeys(n for _, n, k, _ in found if k == "allow"))
         return block, allow
 
-    def check(self, text: str, topic_id: int | None) -> str | None:
-        """The place that stops this post, or None."""
-        if topic_id is None or topic_id not in self.topics():
-            return None
+    def stopping(self, text: str) -> tuple[int, str] | None:
+        """(id, name) of the place that stops this post: it names a blocked place and no allowed one."""
         found = self.find(text)
         if not found or any(k == "allow" for _, _, k, _ in found):
             return None
-        pid, name = next((p, n) for p, n, k, _ in found if k == "block")
-        self.db.execute("UPDATE places SET hits = hits + 1 WHERE id=?", (pid,))
-        self.db.commit()
-        return name
+        return next((p, n) for p, n, k, _ in found if k == "block")
 
     def suggest(self, text: str) -> list[dict]:
         """Chips for a post: places we know (and how) and names we don't know yet."""
@@ -213,13 +202,54 @@ class Places:
                 out.append({"name": name, "kind": kind, "id": pid})
         known = [norm(c["name"]) for c in out]
         for raw in candidates(text):
-            hit = self.find(raw)
-            if hit:  # already covered by a place in the list
+            if self.find(raw):  # already covered by a place in the list
                 continue
             name = " ".join(nominative(w) for w in raw.split())
             if norm(name) not in known:
                 known.append(norm(name))
                 out.append({"name": name, "kind": None, "id": None})
+        return out
+
+
+class Places:
+    """The location filter's places and topics (schema and seed: database.py)."""
+
+    def __init__(self, db: sqlite3.Connection):
+        self.db = db
+        self._matcher: PlaceMatcher | None = None
+
+    @property
+    def matcher(self) -> PlaceMatcher:
+        if self._matcher is None:
+            self._matcher = PlaceMatcher(self.db.execute("SELECT id, name, kind, stems FROM places").fetchall())
+        return self._matcher
+
+    def _changed(self) -> None:
+        self.db.commit()
+        self._matcher = None
+
+    def check(self, text: str, topic_id: int | None) -> str | None:
+        """The place that stops this post, or None."""
+        if topic_id is None or topic_id not in self.topics():
+            return None
+        hit = self.matcher.stopping(text)
+        if not hit:
+            return None
+        self.db.execute("UPDATE places SET hits = hits + 1 WHERE id=?", (hit[0],))
+        self.db.commit()
+        return hit[1]
+
+    def suggest(self, text: str) -> list[dict]:
+        return self.matcher.suggest(text)
+
+    def preview(self, posts: list[tuple[int, str, str]]) -> list[dict]:
+        """What the filter would do with these posts (posts.Posts.texts_in) that name a blocked place."""
+        out = []
+        for pid, src, text in posts:
+            block, allow = self.matcher.verdict(text or "")
+            if block:
+                out.append({"id": pid, "source": src, "text": (text or "")[:200], "stopped": not allow,
+                            "place": block[0], "kept_by": allow[0] if allow else None})
         return out
 
     # ---------- editing ----------
@@ -253,8 +283,7 @@ class Places:
         else:
             pid = self.db.execute("INSERT INTO places (name, kind, stems, created) VALUES (?, ?, ?, ?)",
                                   (name, kind, ", ".join(st), time.time())).lastrowid
-        self.db.commit()
-        self._table = None
+        self._changed()
         return pid
 
     def update(self, pid: int, name: str | None = None, kind: str | None = None,
@@ -268,26 +297,8 @@ class Places:
             if not st:
                 raise ValueError("потрібна хоча б одна основа слова від 3 літер")
             self.db.execute("UPDATE places SET stems=? WHERE id=?", (", ".join(st), pid))
-        self.db.commit()
-        self._table = None
+        self._changed()
 
     def delete(self, pid: int) -> None:
         self.db.execute("DELETE FROM places WHERE id=?", (pid,))
-        self.db.commit()
-        self._table = None
-
-    def preview(self, limit: int = 400) -> list[dict]:
-        """Recent posts in the filter's topics and what it would do with each named place."""
-        topics = self.topics()
-        if not topics:
-            return []
-        out = []
-        q = ",".join("?" * len(topics))
-        for pid, src, text in self.db.execute(
-                f"SELECT id, source_title, text FROM posts WHERE topic_id IN ({q}) ORDER BY ts DESC LIMIT ?",
-                (*topics, limit)):
-            block, allow = self.verdict(text or "")
-            if block:
-                out.append({"id": pid, "source": src, "text": (text or "")[:200], "stopped": not allow,
-                            "place": block[0], "kept_by": allow[0] if allow else None})
-        return out
+        self._changed()
