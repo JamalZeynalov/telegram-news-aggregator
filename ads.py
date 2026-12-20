@@ -8,7 +8,7 @@ around the link, ad markers ("#реклама", "промокод") or URL butto
 import re
 from dataclasses import dataclass, field
 
-from telethon.tl.types import (MessageEntityMention, MessageEntityMentionName,
+from telethon.tl.types import (MessageEntityMention,
                                MessageEntityTextUrl, MessageEntityUrl)
 
 THRESHOLD = 1.0  # sum of signal weights at which a post counts as an ad

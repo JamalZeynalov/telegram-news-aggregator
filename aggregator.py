@@ -4,8 +4,8 @@ Channels are routed to topic groups (News, Memes, Crypto, ...). Every new post
 in a routed channel is forwarded to its topic group and the channel is marked
 read. Routed channels are archived and muted, so you only read the groups.
 
-Manage everything through your own bot (BOT_TOKEN in .env): command menu,
-inline buttons, or forward a channel post to the bot.
+Your own bot (BOT_TOKEN in .env) posts into the groups; everything is managed in
+the admin page (api.py), which the menu bar app shows.
 
 Usage:
     python aggregator.py
@@ -21,14 +21,15 @@ from dotenv import load_dotenv
 from telethon import TelegramClient, events, utils
 from telethon.errors import ChatForwardsRestrictedError, FloodWaitError
 from telethon.tl.functions.account import UpdateNotifySettingsRequest
+from telethon.tl.functions.bots import ResetBotCommandsRequest
 from telethon.tl.functions.channels import CreateChannelRequest, EditAdminRequest
 from telethon.tl.types import (
-    Channel, ChatAdminRights, InputNotifyPeer, InputPeerNotifySettings, MessageMediaWebPage, PeerChannel,
+    BotCommandScopeDefault, Channel, ChatAdminRights, InputNotifyPeer, InputPeerNotifySettings,
+    MessageMediaWebPage, PeerChannel,
 )
 
 import ads
 import api
-import bot_admin
 import dedup as dd
 from storage import Storage, Topic
 
@@ -329,7 +330,7 @@ async def unforward(post: dict) -> None:
     await bot.delete_messages(chat, ids)
 
 
-# ---------- helpers for the admin bot ----------
+# ---------- groups and channels ----------
 
 async def archive_and_mute(channel: Channel) -> None:
     await client.edit_folder(channel, ARCHIVE_FOLDER)
@@ -383,11 +384,8 @@ async def run() -> None:
     await client.start()
     await bot.start(bot_token=BOT_TOKEN)
     me = await client.get_me()
-    bot_admin.register(bot, bot_admin.Deps(
-        client=client, store=store, owner_id=me.id,
-        archive_and_mute=archive_and_mute, create_group=create_group,
-    ))
-    await bot_admin.set_commands(bot)
+    # The bot only posts: no command menu (older versions had one).
+    await bot(ResetBotCommandsRequest(scope=BotCommandScopeDefault(), lang_code=""))
     bot_me = await bot.get_me()
     BOT_USERNAME[0] = bot_me.username
     await ensure_relay()
@@ -397,7 +395,7 @@ async def run() -> None:
         set_muted=set_muted, dedup=dedup, reforward=reforward, unforward=unforward,
     ), api.load_token(os.path.join(HERE, ".api_token")))
     asyncio.create_task(dedup.load_model())
-    log.info("Listening… manage topics via @%s", bot_me.username)
+    log.info("Listening; the bot @%s posts into the groups", bot_me.username)
     await asyncio.gather(client.run_until_disconnected(), bot.run_until_disconnected())
 
 
