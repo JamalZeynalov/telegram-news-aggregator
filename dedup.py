@@ -49,7 +49,9 @@ REPOST_SCORE = 0.97
 
 _URL = re.compile(r"https?://\S+|t\.me/\S+|www\.\S+")
 _TAG = re.compile(r"[@#]\w+")
-_FOOTER = re.compile(r"підпис|подпис|subscribe|джерело|источник|наш канал|предложить новость|прислати новину", re.I)
+# A channel's call to subscribe or its "Source:" line, not news text ("Президент підписав закон" stays).
+_FOOTER = re.compile(r"підпис(?:атись|атися|уйся|уйтесь|ка)|підпишись|подпис(?:аться|ывайся|ывайтесь|ка)|подпишись|"
+                     r"subscribe|^\W*(?:джерело|источник)\b|наш канал|предложить новость|прислати новину", re.I)
 
 
 _WORD = re.compile(r"[a-zа-яіїєґ]{5,}")
@@ -217,8 +219,10 @@ class Dedup:
             return None
         if topic_id in alone:
             where, args = "topic_id=?", [topic_id]
+        elif alone:
+            where, args = f"topic_id NOT IN ({','.join('?' * len(alone))})", list(alone)
         else:
-            where, args = f"topic_id NOT IN ({','.join('?' * len(alone)) or 'NULL'})", list(alone)
+            where, args = "1", []
         rows = self.db.execute(
             f"""SELECT id, source_title, fwd_chat, fwd_msg, note_msg, vector, phash, ts, source_id, text
                FROM posts WHERE {where} AND ts>? AND status IN ('sent', 'similar')
