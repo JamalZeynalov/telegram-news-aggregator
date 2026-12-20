@@ -452,7 +452,8 @@ window.i18n = (() => {
     return s.slice(0, s.indexOf(core)) + out + s.slice(s.indexOf(core) + core.length);
   }
 
-  let lang = localStorage.getItem("newsaggLang") === "en" ? "en" : "uk";
+  // The menu bar app passes its language in window.NEWSAGG; a plain browser keeps its own.
+  let lang = (window.NEWSAGG?.lang || localStorage.getItem("newsaggLang")) === "en" ? "en" : "uk";
   const ATTRS = ["placeholder", "title", "aria-label"];
   const origText = new WeakMap(), origAttr = new WeakMap(), mine = new WeakMap();
   const skip = (el) => !el || el.closest("script,style,.ptext,.t,textarea");
@@ -513,6 +514,7 @@ window.i18n = (() => {
     set(l) {
       if (l === lang) return;
       lang = l; localStorage.setItem("newsaggLang", l); sync();
+      window.webkit?.messageHandlers?.newsagg?.postMessage({ lang: l });  // the app's menu follows
       if (l === "en") apply(document.body); else restore(document.body);
       document.dispatchEvent(new Event("langchange"));
     },

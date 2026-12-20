@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         setIcon(ok: nil)
+        admin.onLanguage = { [weak self] _ in self?.languageChanged() }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
         tunnel.start()
         // After sleep the old TCP connection is dead: reconnect right away instead of waiting for keepalive.
@@ -57,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if downSince == nil { downSince = Date() }
                 if let since = downSince, Date().timeIntervalSince(since) > 300, !notifiedDown {
                     notifiedDown = true
-                    notify("Агрегатор недоступний понад 5 хвилин")
+                    notify(t("Агрегатор недоступний понад 5 хвилин", "The aggregator has been unreachable for over 5 minutes"))
                 }
             }
             setIcon(ok: health?.ok)
@@ -66,15 +67,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setIcon(ok: Bool?) {
         let name = ok == false || (ok == nil && lastError != nil) ? "exclamationmark.triangle" : "newspaper"
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: "Агрегатор новин")
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: t("Агрегатор новин", "News aggregator"))
         image?.isTemplate = true
         item.button?.image = image
-        item.button?.toolTip = ok == true ? "Агрегатор працює" : "Агрегатор недоступний"
+        item.button?.toolTip = ok == true ? t("Агрегатор працює", "The aggregator is running")
+                                          : t("Агрегатор недоступний", "The aggregator is unreachable")
     }
 
     private func notify(_ text: String) {
         let content = UNMutableNotificationContent()
-        content.title = "Агрегатор новин"
+        content.title = t("Агрегатор новин", "News aggregator")
         content.body = text
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
@@ -85,17 +87,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if let h = health {
-            menu.addItem(disabled("● Працює · \(Self.duration(h.uptime))"))
-            menu.addItem(disabled("Сьогодні: \(h.today.sent) переслано · \(h.today.dup) дублів · \(h.today.filtered) відфільтровано"))
+            menu.addItem(disabled(t("● Працює · ", "● Running · ") + Self.duration(h.uptime)))
+            menu.addItem(disabled(t("Сьогодні: \(h.today.sent) переслано · \(h.today.dup) дублів · \(h.today.filtered) відфільтровано",
+                                    "Today: \(h.today.sent) forwarded · \(h.today.dup) duplicates · \(h.today.filtered) filtered")))
         } else {
-            menu.addItem(disabled("○ Недоступний"))
+            menu.addItem(disabled(t("○ Недоступний", "○ Unreachable")))
             if let e = lastError { menu.addItem(disabled(e)) }
         }
         menu.addItem(.separator())
 
-        let dedup = NSMenuItem(title: "Дублікати", action: nil, keyEquivalent: "")
+        let dedup = NSMenuItem(title: t("Дублікати", "Duplicates"), action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        for (mode, title) in [("off", "Вимк"), ("shadow", "Тест: позначати"), ("on", "Увімк: ховати")] {
+        for (mode, title) in [("off", t("Вимк", "Off")), ("shadow", t("Тест: позначати", "Test: flag")),
+                              ("on", t("Увімк: ховати", "On: hide"))] {
             let mi = NSMenuItem(title: title, action: #selector(setDedup(_:)), keyEquivalent: "")
             mi.target = self
             mi.representedObject = mode
@@ -106,15 +110,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dedup.submenu = sub
         menu.addItem(dedup)
 
-        menu.addItem(action("Відкрити адмінку", #selector(openAdmin), key: "o"))
-        menu.addItem(action("Перезапустити агрегатор", #selector(restart), key: "r"))
+        menu.addItem(action(t("Відкрити адмінку", "Open admin"), #selector(openAdmin), key: "o"))
+        menu.addItem(action(t("Перезапустити агрегатор", "Restart the aggregator"), #selector(restart), key: "r"))
         menu.addItem(.separator())
-        menu.addItem(action("Сервер і токен…", #selector(editSettings), key: ","))
-        let login = action("Запускати при вході", #selector(toggleLogin), key: "")
+        menu.addItem(action(t("Сервер і токен…", "Server and token…"), #selector(editSettings), key: ","))
+        let language = NSMenuItem(title: t("Мова", "Language"), action: nil, keyEquivalent: "")
+        let languages = NSMenu()
+        for lang in Language.allCases {
+            let mi = action(lang.title, #selector(chooseLanguage(_:)), key: "")
+            mi.representedObject = lang.rawValue
+            mi.state = Settings.language == lang ? .on : .off
+            languages.addItem(mi)
+        }
+        language.submenu = languages
+        menu.addItem(language)
+        let login = action(t("Запускати при вході", "Open at login"), #selector(toggleLogin), key: "")
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
-        menu.addItem(action("Перезапустити застосунок", #selector(relaunch), key: "R"))
-        menu.addItem(action("Вийти", #selector(quit), key: "q"))
+        menu.addItem(action(t("Перезапустити застосунок", "Restart the app"), #selector(relaunch), key: "R"))
+        menu.addItem(action(t("Вийти", "Quit"), #selector(quit), key: "q"))
         poll()
     }
 
@@ -132,20 +146,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static func duration(_ s: Double) -> String {
         let m = Int(s / 60)
-        if m < 1 { return "щойно запущено" }
-        if m < 60 { return "\(m) хв" }
-        if m < 60 * 48 { return "\(m / 60) год" }
-        return "\(m / 1440) дн"
+        if m < 1 { return t("щойно запущено", "just started") }
+        if m < 60 { return "\(m) " + t("хв", "min") }
+        if m < 60 * 48 { return "\(m / 60) " + t("год", "h") }
+        return "\(m / 1440) " + t("дн", "d")
     }
 
     // MARK: actions
 
     @objc private func openAdmin() { admin.show() }
 
+    @objc private func chooseLanguage(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let lang = Language(rawValue: raw),
+              lang != Settings.language else { return }
+        Settings.language = lang
+        admin.languageChanged()
+        languageChanged()
+    }
+
+    /// Everything the app shows that is not rebuilt on its own (the status menu is, every time it opens).
+    private func languageChanged() {
+        NSApp.mainMenu = Self.editMenu()
+        setIcon(ok: health?.ok)
+    }
+
     @objc private func setDedup(_ sender: NSMenuItem) {
         guard let mode = sender.representedObject as? String else { return }
         Task { @MainActor in
-            do { try await API.setDedup(mode); poll() } catch { alert("Не вдалося", error.localizedDescription) }
+            do { try await API.setDedup(mode); poll() } catch { alert(t("Не вдалося", "Failed"), error.localizedDescription) }
         }
     }
 
@@ -154,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try? await API.restart()
             health = nil
             setIcon(ok: nil)
-            notify("Перезапускаю агрегатор…")
+            notify(t("Перезапускаю агрегатор…", "Restarting the aggregator…"))
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             poll()
         }
@@ -163,21 +191,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func editSettings() {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
-        a.messageText = "Сервер агрегатора"
-        a.informativeText = "SSH-хост сервера (псевдонім з ~/.ssh/config або ubuntu@адреса) — застосунок сам тримає тунель. Порожньо — агрегатор на цьому Маку, тоді потрібна адреса API. Токен — з файлу .api_token."
+        a.messageText = t("Сервер агрегатора", "Aggregator server")
+        a.informativeText = t(
+            "SSH-хост сервера (псевдонім з ~/.ssh/config або ubuntu@адреса): застосунок сам тримає тунель. Порожньо: агрегатор на цьому Маку, тоді потрібна адреса API. Токен з файлу .api_token.",
+            "The server's SSH host (an alias from ~/.ssh/config or ubuntu@address): the app keeps the tunnel itself. Empty: the aggregator runs on this Mac and needs the API address. The token is in the .api_token file.")
         let host = NSTextField(string: Settings.sshHost)
         let url = NSTextField(string: Settings.directURL.absoluteString)
         let token = NSSecureTextField(string: Settings.token)
-        host.placeholderString = "SSH-хост, напр. newsagg"
-        url.placeholderString = "без SSH: http://127.0.0.1:8765"
-        token.placeholderString = "токен"
+        host.placeholderString = t("SSH-хост, напр. newsagg", "SSH host, e.g. newsagg")
+        url.placeholderString = t("без SSH: http://127.0.0.1:8765", "without SSH: http://127.0.0.1:8765")
+        token.placeholderString = t("токен", "token")
         let stack = NSStackView(views: [host, url, token])
         stack.orientation = .vertical
         stack.frame = NSRect(x: 0, y: 0, width: 360, height: 84)
         for f in [host, url, token] { f.frame.size.width = 360 }
         a.accessoryView = stack
-        a.addButton(withTitle: "Зберегти")
-        a.addButton(withTitle: "Скасувати")
+        a.addButton(withTitle: t("Зберегти", "Save"))
+        a.addButton(withTitle: t("Скасувати", "Cancel"))
         guard a.runModal() == .alertFirstButtonReturn,
               let u = URL(string: url.stringValue.trimmingCharacters(in: .whitespaces)), u.scheme != nil else { return }
         Settings.directURL = u
@@ -194,7 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
             else { try SMAppService.mainApp.register() }
-        } catch { alert("Не вдалося змінити автозапуск", error.localizedDescription) }
+        } catch { alert(t("Не вдалося змінити автозапуск", "Couldn't change opening at login"), error.localizedDescription) }
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
@@ -221,18 +251,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Закрити вікно", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        appMenu.addItem(withTitle: "Вийти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: t("Закрити вікно", "Close window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: t("Вийти", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
         let editItem = NSMenuItem()
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let edit = NSMenu(title: t("Редагування", "Edit"))
+        edit.addItem(withTitle: t("Скасувати", "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: t("Повторити", "Redo"), action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(withTitle: t("Вирізати", "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: t("Копіювати", "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: t("Вставити", "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: t("Вибрати все", "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         main.addItem(editItem)
         return main

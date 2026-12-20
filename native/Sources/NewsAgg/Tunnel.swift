@@ -35,7 +35,7 @@ final class Tunnel {
                 .split(separator: "\n").last.map(String.init)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.lastError = text.map { "SSH: \($0)" } ?? "SSH-тунель закрився (код \(proc.terminationStatus))"
+                self.lastError = text.map { "SSH: \($0)" } ?? t("SSH-тунель закрився (код \(proc.terminationStatus))", "SSH tunnel closed (code \(proc.terminationStatus))")
                 self.process = nil
                 if !self.stopped {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self.start() }
@@ -47,7 +47,7 @@ final class Tunnel {
             process = p
             lastError = nil
         } catch {
-            lastError = "Не вдалося запустити ssh: \(error.localizedDescription)"
+            lastError = t("Не вдалося запустити ssh: ", "Couldn't start ssh: ") + error.localizedDescription
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.start() }
         }
     }

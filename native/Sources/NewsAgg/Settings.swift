@@ -25,6 +25,12 @@ enum Settings {
         sshHost.isEmpty ? directURL : URL(string: "http://127.0.0.1:\(Tunnel.localPort)")!
     }
 
+    /// The app's and the admin page's language.
+    static var language: Language {
+        get { Language(rawValue: d.string(forKey: "language") ?? "") ?? .uk }
+        set { d.set(newValue.rawValue, forKey: "language") }
+    }
+
     /// Saved token, or on first run the one the local aggregator wrote.
     static var token: String {
         get {
