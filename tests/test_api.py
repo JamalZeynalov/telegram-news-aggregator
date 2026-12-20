@@ -101,8 +101,9 @@ def test_places(call):
 
 def test_posts_and_stats(call, dedup):
     import dedup as dd
+    from reasons import Reason
     dedup.remember(1, 100, "Канал", "https://t.me/c/1", -1001, 5, dd.Signature(text=""),
-                   raw_text="Новина", status="filtered", reason="ключове слово «казино»")
+                   raw_text="Новина", status="filtered", reason=Reason.keyword("казино"))
     _, body = call("GET", "/posts")
     assert body["posts"][0]["reason"] == "ключове слово «казино»"
     _, body = call("GET", "/stats?tz=-120")

@@ -1,17 +1,19 @@
 import time
 
-import dedup as dd
+import reasons
 import stats
+from reasons import Kind, Reason
 
 RADAR = 7
 
 
-def add(d, topic, status="sent", reason=None, source="Канал", **kw):
+def add(d, topic, status="sent", reason: Reason | None = None, source="Канал", **kw):
     d.db.execute(
-        """INSERT INTO posts (topic_id, ts, source_id, source_title, source_link, fwd_chat, fwd_msg,
-                              status, reason, filter_cat, dup_of, ad_targets)
-           VALUES (?, ?, 1, ?, '', 0, 0, ?, ?, ?, ?, ?)""",
-        (topic, kw.get("ts", time.time()), source, status, reason, kw.get("filter_cat"),
+        """INSERT INTO posts (topic_id, ts, source_id, source_title, source_link, fwd_chat, fwd_msg, status,
+                              reason, reason_kind, reason_detail, filter_cat, dup_of, ad_targets)
+           VALUES (?, ?, 1, ?, '', 0, 0, ?, ?, ?, ?, ?, ?, ?)""",
+        (topic, kw.get("ts", time.time()), source, status, reason and reason.text,
+         reason and reason.kind.value, reason and reason.detail, reason and reason.category_id,
          kw.get("dup_of"), kw.get("ad_targets")))
     return d.db.execute("SELECT last_insert_rowid()").fetchone()[0]
 
@@ -19,15 +21,15 @@ def add(d, topic, status="sent", reason=None, source="Канал", **kw):
 def test_counts_statuses_and_reasons(dedup):
     cat = dedup.category_id("Тривоги")
     original = add(dedup, 1)
-    add(dedup, 1, "similar", "схоже на «А» (85%)")
-    add(dedup, 2, "dup", "як у «А» (90%)", dup_of=original)
-    add(dedup, RADAR, "filtered", "локація «Харківщина»", source="Радар")
-    add(dedup, RADAR, "filtered", "локація «Харківщина»", source="Радар")
-    add(dedup, 1, "filtered", "ключове слово «казино»")
-    add(dedup, 1, "filtered", "категорія «Тривоги» (90%)", filter_cat=cat)
-    add(dedup, 1, "filtered", "реклама: запрошення в канал +x", ad_targets="+x")
-    add(dedup, 1, "filtered", "прибрано з групи вручну")
-    add(dedup, 1, "sent", "переслано вручну")
+    add(dedup, 1, "similar", Reason.similar("А", 0.85))
+    add(dedup, 2, "dup", Reason.dup("А", 0.9), dup_of=original)
+    add(dedup, RADAR, "filtered", Reason.place("Харківщина"), source="Радар")
+    add(dedup, RADAR, "filtered", Reason.place("Харківщина"), source="Радар")
+    add(dedup, 1, "filtered", Reason.keyword("казино"))
+    add(dedup, 1, "filtered", Reason.category("Тривоги", 0.9, cat))
+    add(dedup, 1, "filtered", Reason.ad("запрошення в канал +x"), ad_targets="+x")
+    add(dedup, 1, "filtered", reasons.REMOVED)
+    add(dedup, 1, "sent", reasons.RELEASED)
 
     week = stats.week(dedup.db, apart=None)
     all_ = week["scopes"]["all"]
@@ -35,8 +37,8 @@ def test_counts_statuses_and_reasons(dedup):
     assert all_["reasons"]["geo"] == [{"label": "Харківщина", "n": 2}]
     assert all_["reasons"]["kw"] == [{"label": "казино", "n": 1}]
     assert all_["reasons"]["cat"] == [{"label": "Тривоги", "n": 1}]
-    assert all_["reasons"]["ads"][0]["n"] == 1
-    assert all_["reasons"]["manual"][0]["n"] == 1
+    assert all_["reasons"]["ads"] == [{"label": "Реклама за посиланнями", "n": 1}]
+    assert all_["reasons"]["manual"] == [{"label": "Прибрано вручну", "n": 1}]
     assert all_["released"] == 1
     assert all_["dups"] == {"hidden": 1, "similar": 1, "cross": 1, "replaced": 0}
     assert all_["sources"] == [{"title": "Канал", "total": 8, "filtered": 4, "dup": 1},
@@ -45,9 +47,19 @@ def test_counts_statuses_and_reasons(dedup):
     assert len(all_["days"]) == 7
 
 
+def test_posts_stored_before_reason_kinds_are_migrated(dedup):
+    for text in ("локація «Сумщина»", "прибрано з групи вручну", "замінив той самий пост без фото"):
+        dedup.db.execute("INSERT INTO posts (topic_id, ts, source_id, source_title, source_link, fwd_chat,"
+                         " fwd_msg, status, reason) VALUES (1, ?, 1, 'К', '', 0, 0, 'filtered', ?)",
+                         (time.time(), text))
+    dedup.migrate_reason_kinds()
+    kinds = dedup.db.execute("SELECT reason_kind, reason_detail FROM posts ORDER BY id").fetchall()
+    assert kinds == [(Kind.PLACE, "Сумщина"), (Kind.REMOVED, ""), (Kind.PHOTO_VERSION, "")]
+
+
 def test_a_topic_apart(dedup):
     add(dedup, 1)
-    add(dedup, RADAR, "filtered", "локація «Сумщина»")
+    add(dedup, RADAR, "filtered", Reason.place("Сумщина"))
     week = stats.week(dedup.db, apart=RADAR)
     assert week["scopes"]["rest"]["total"] == 1
     assert week["scopes"]["apart"]["filtered"] == 1

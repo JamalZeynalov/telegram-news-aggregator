@@ -31,6 +31,8 @@ from telethon.tl.types import (
 import ads
 import api
 import dedup as dd
+import reasons
+from reasons import Reason
 from settings import Settings
 from storage import Storage, Topic
 
@@ -150,7 +152,7 @@ async def deliver(topic: Topic, chat, messages) -> None:
         ad = await ad_verdict(chat, messages)
     except Exception:
         log.exception("ad check failed")
-    blocked = (f"реклама: {ad.summary()}", None, None) if ad else None
+    blocked = Reason.ad(ad.summary()) if ad else None
     try:
         sig = await dedup.signature(client, messages)
         blocked = blocked or dedup.check_filters(raw_text, sig, topic.id)
@@ -161,28 +163,26 @@ async def deliver(topic: Topic, chat, messages) -> None:
                                settings.dedup_recent_threshold, settings.dedup_alone)
     except Exception:
         log.exception("dedup check failed")
-    pct = f"{match.score:.0%}" if match else ""
     fwd_id, reason = 0, None
 
     if blocked:
-        status, reason = "filtered", blocked[0]
+        status, reason = "filtered", blocked
     elif match and mode == "on":  # hidden; shown only in the admin's Duplicates tab
-        status, reason = "dup", f"як у «{match.source_title}» ({pct})"
+        status, reason = "dup", Reason.dup(match.source_title, match.score)
     else:
         fwd_id = await forward(topic, chat, messages)
         status = "similar" if match else "sent"
         if match:  # shadow mode: forward anyway, flag it only in the admin
-            reason = f"схоже на «{match.source_title}» ({pct})"
+            reason = Reason.similar(match.source_title, match.score)
         if repost:
-            reason = "замінив той самий пост без фото"
+            reason = reasons.PHOTO_VERSION
+    score = blocked.score if blocked else match.score if match else None
     new_id = None
     try:
         new_id = dedup.remember(topic.id, chat.id, title, source_link, topic.chat_id, fwd_id, sig,
                        raw_text=raw_text, status=status, reason=reason,
                        src_msgs=",".join(str(m.id) for m in messages),
-                       filter_cat=blocked[2] if blocked else None,
-                       dup_of=match.post_id if match else None,
-                       score=blocked[1] if blocked else match.score if match else None,
+                       dup_of=match.post_id if match else None, score=score,
                        ad_targets=",".join(sorted(ad.targets)) if ad else None)
     except Exception:
         log.exception("could not store the post")
@@ -199,11 +199,10 @@ async def deliver(topic: Topic, chat, messages) -> None:
 
     await client.send_read_acknowledge(chat, max_id=max(m.id for m in messages))
     log.info("%s → %s #%s%s", title, topic.name, messages[0].id,
-             f" [{status}: {reason}]" if reason else "")
+             f" [{status}: {reason.text}]" if reason else "")
     api.activity.append({"t": time.time(), "source": title, "topic": topic.name,
                          "status": "" if status == "sent" else status,
-                         "score": blocked[1] if blocked else match.score if match else None,
-                         "like": reason})
+                         "score": score, "like": reason and reason.text})
 
 
 def is_source_post(event) -> bool:

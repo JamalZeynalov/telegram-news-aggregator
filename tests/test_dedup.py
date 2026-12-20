@@ -7,6 +7,7 @@ import pytest
 
 import dedup as dd
 from conftest import unit
+from reasons import Reason
 
 TEXT = "Уряд ухвалив закон про нові правила мобілізації та бронювання працівників"
 V = unit(1.0, 0.0, 0.0)
@@ -102,8 +103,7 @@ def test_old_posts_are_dropped(dedup):
 
 def test_keyword_stops_a_post(dedup):
     dedup.add_keyword("Казино")
-    reason, score, cat = dedup.check_filters("Нове онлайн-казино відкрилось", sig())
-    assert (reason, score, cat) == ("ключове слово «казино»", 1.0, None)
+    assert dedup.check_filters("Нове онлайн-казино відкрилось", sig()) == Reason.keyword("казино")
 
 
 def test_short_keyword_is_rejected(dedup):
@@ -125,8 +125,8 @@ def alerts(dedup):
 
 def test_category_stops_posts_like_its_examples(dedup, alerts):
     example(dedup, alerts, "block", "Повітряна тривога в області")
-    reason, score, cat = dedup.check_filters("Повітряна тривога в Києві", sig(vector=V))
-    assert cat == alerts and reason.startswith("категорія «Тривоги»")
+    reason = dedup.check_filters("Повітряна тривога в Києві", sig(vector=V))
+    assert reason.category_id == alerts and reason.text == "категорія «Тривоги» (100%)"
 
 
 def test_a_shared_word_is_required(dedup, alerts):

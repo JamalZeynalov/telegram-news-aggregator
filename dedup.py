@@ -25,6 +25,8 @@ from dataclasses import dataclass
 import numpy as np
 
 import geo
+import reasons
+from reasons import Reason
 
 log = logging.getLogger("dedup")
 
@@ -147,10 +149,12 @@ class Dedup:
         for col, decl in (("text", "TEXT"), ("status", "TEXT NOT NULL DEFAULT 'sent'"),
                           ("reason", "TEXT"), ("src_msgs", "TEXT"), ("filter_cat", "INTEGER"),
                           ("dup_of", "INTEGER"), ("score", "REAL"),
-                          ("ad_targets", "TEXT")):  # set (maybe "") when the ad filter stopped it
+                          ("ad_targets", "TEXT"),  # set (maybe "") when the ad filter stopped it
+                          ("reason_kind", "TEXT"), ("reason_detail", "TEXT")):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE posts ADD COLUMN {col} {decl}")
         self.migrate_old_filters()
+        self.migrate_reason_kinds()
         self.geo = geo.Places(db)
 
     # ---------- model ----------
@@ -273,9 +277,9 @@ class Dedup:
         return None
 
     def mark_replaced(self, post_id: int, new_id: int) -> None:
-        self.db.execute("""UPDATE posts SET status='dup', reason='замінено тим самим постом з фото',
-                           dup_of=?, score=1.0, fwd_msg=0 WHERE id=?""", (new_id, post_id))
-        self.db.commit()
+        self.db.execute("""UPDATE posts SET status='dup', dup_of=?, score=?, fwd_msg=0 WHERE id=?""",
+                        (new_id, reasons.REPLACED.score, post_id))
+        self._set_reason(post_id, reasons.REPLACED)
 
     def seen(self, topic_id: int, source_id: int, msg_id: int) -> bool:
         """Already handled this message (Telegram replays updates after a reconnect)."""
@@ -287,20 +291,20 @@ class Dedup:
 
     def remember(self, topic_id: int, source_id: int, source_title: str, source_link: str,
                  fwd_chat: int, fwd_msg: int, sig: Signature, raw_text: str = "",
-                 status: str = "sent", reason: str | None = None,
-                 src_msgs: str = "", filter_cat: int | None = None,
-                 dup_of: int | None = None, score: float | None = None,
+                 status: str = "sent", reason: Reason | None = None,
+                 src_msgs: str = "", dup_of: int | None = None, score: float | None = None,
                  ad_targets: str | None = None) -> int:
         # SQLite INTEGER is signed 64-bit: store the hash as signed.
         ph = None if sig.phash is None else (sig.phash - 2**64 if sig.phash >= 2**63 else sig.phash)
         cur = self.db.execute(
             """INSERT INTO posts (topic_id, ts, source_id, source_title, source_link,
-                                  fwd_chat, fwd_msg, vector, phash, text, status, reason,
-                                  src_msgs, filter_cat, dup_of, score, ad_targets)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                  fwd_chat, fwd_msg, vector, phash, text, status, reason, reason_kind,
+                                  reason_detail, src_msgs, filter_cat, dup_of, score, ad_targets)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (topic_id, time.time(), source_id, source_title, source_link, fwd_chat, fwd_msg,
-             None if sig.vector is None else sig.vector.tobytes(), ph, raw_text[:4096],
-             status, reason, src_msgs, filter_cat, dup_of, score, ad_targets),
+             None if sig.vector is None else sig.vector.tobytes(), ph, raw_text[:4096], status,
+             reason and reason.text, reason and reason.kind.value, reason and reason.detail,
+             src_msgs, reason and reason.category_id, dup_of, score, ad_targets),
         )
         self.db.execute("DELETE FROM posts WHERE ts<?", (time.time() - KEEP_POSTS,))
         self.db.commit()
@@ -427,17 +431,17 @@ class Dedup:
         return pos, neg
 
     def check_filters(self, raw_text: str, sig: Signature,
-                      topic_id: int | None = None) -> tuple[str, float, int | None] | None:
-        """(reason, score, category id) when the post must not be forwarded."""
+                      topic_id: int | None = None) -> Reason | None:
+        """Why the post must not be forwarded, or None."""
         low = (raw_text or "").lower()
         for fid, label in self.db.execute("SELECT id, label FROM filters WHERE kind='keyword'").fetchall():
             if label in low:
                 self.db.execute("UPDATE filters SET hits = hits + 1 WHERE id=?", (fid,))
                 self.db.commit()
-                return f"ключове слово «{label}»", 1.0, None
+                return Reason.keyword(label)
         place = self.geo.check(raw_text, topic_id)
         if place:
-            return f"локація «{place}»", 1.0, None
+            return Reason.place(place)
         if sig.vector is None:
             return None
         best = None
@@ -446,10 +450,10 @@ class Dedup:
             if (cid, topic_id) in off:
                 continue
             pos, neg = self._score(sig.vector, block, keep, word_stems(raw_text))
-            if pos >= thr and pos > neg and (best is None or pos > best[1]):
-                best = (f"категорія «{name}» ({pos:.0%})", pos, cid)
+            if pos >= thr and pos > neg and (best is None or pos > best.score):
+                best = Reason.category(name, pos, cid)
         if best:
-            self.db.execute("UPDATE categories SET hits = hits + 1 WHERE id=?", (best[2],))
+            self.db.execute("UPDATE categories SET hits = hits + 1 WHERE id=?", (best.category_id,))
             self.db.commit()
         return best
 
@@ -511,9 +515,9 @@ class Dedup:
 
     def mark_removed(self, post_id: int, category_id: int | None) -> None:
         """You said "not this" about a forwarded post: its copy left the group."""
-        self.db.execute("""UPDATE posts SET status='filtered', reason='прибрано з групи вручну',
-                           filter_cat=?, fwd_msg=0 WHERE id=?""", (category_id, post_id))
-        self.db.commit()
+        self.db.execute("UPDATE posts SET status='filtered', filter_cat=?, fwd_msg=0 WHERE id=?",
+                        (category_id, post_id))
+        self._set_reason(post_id, reasons.REMOVED)
 
     def set_forwarded(self, post_id: int, fwd_msg: int) -> None:
         """The group copy was replaced (the source edited media into the post)."""
@@ -521,8 +525,22 @@ class Dedup:
         self.db.commit()
 
     def mark_sent(self, post_id: int, fwd_msg: int) -> None:
-        self.db.execute("UPDATE posts SET status='sent', reason='переслано вручну', fwd_msg=? WHERE id=?",
-                        (fwd_msg, post_id))
+        self.db.execute("UPDATE posts SET status='sent', fwd_msg=? WHERE id=?", (fwd_msg, post_id))
+        self._set_reason(post_id, reasons.RELEASED)
+
+    def _set_reason(self, post_id: int, reason: Reason) -> None:
+        self.db.execute("UPDATE posts SET reason=?, reason_kind=?, reason_detail=? WHERE id=?",
+                        (reason.text, reason.kind.value, reason.detail, post_id))
+        self.db.commit()
+
+    def migrate_reason_kinds(self) -> None:
+        """Posts stored before reason_kind existed: read the kind back from the reason text."""
+        rows = self.db.execute(
+            "SELECT id, reason FROM posts WHERE reason IS NOT NULL AND reason_kind IS NULL").fetchall()
+        for pid, text in rows:
+            if parsed := reasons.parse_legacy(text):
+                self.db.execute("UPDATE posts SET reason_kind=?, reason_detail=? WHERE id=?",
+                                (parsed[0].value, parsed[1], pid))
         self.db.commit()
 
     def migrate_old_filters(self) -> None:

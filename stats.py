@@ -1,30 +1,29 @@
 """Weekly numbers for the admin's Statistics view, counted from the posts table (kept 7 days)."""
 
 import collections
-import re
 import sqlite3
 import time
 
+from reasons import Kind
+
 WEEK = 7 * 24 * 3600
 TOP = 5
-_PLACE = re.compile(r"^локація «(.+?)»")
-_KEYWORD = re.compile(r"^ключове слово «(.+?)»")
 
 
 def _reason(row: dict, cats: dict[int, str]) -> tuple[str, str]:
     """(group, label) for a filtered post."""
-    reason = row["reason"] or ""
-    if reason == "прибрано з групи вручну":
+    kind, detail = row["reason_kind"], row["reason_detail"] or ""
+    if kind == Kind.REMOVED:
         return "manual", "Прибрано вручну"
-    if row["ad_targets"] is not None:
+    if kind == Kind.AD:
         return "ads", "Реклама за посиланнями"
-    if row["filter_cat"] is not None:
-        return "cat", cats.get(row["filter_cat"], "Видалена категорія")
-    if m := _PLACE.match(reason):
-        return "geo", m.group(1)
-    if m := _KEYWORD.match(reason):
-        return "kw", m.group(1)
-    return "other", reason[:40] or "Без причини"
+    if kind == Kind.CATEGORY:
+        return "cat", cats.get(row["filter_cat"], detail or "Видалена категорія")
+    if kind == Kind.PLACE:
+        return "geo", detail
+    if kind == Kind.KEYWORD:
+        return "kw", detail
+    return "other", (row["reason"] or "")[:40] or "Без причини"
 
 
 def _block(rows: list[dict], cats: dict[int, str], tz_offset: int, now: float) -> dict:
@@ -35,7 +34,7 @@ def _block(rows: list[dict], cats: dict[int, str], tz_offset: int, now: float) -
             group, label = _reason(r, cats)
             reasons[group][label] += 1
 
-    replaced = sum(1 for r in rows if (r["reason"] or "").startswith(("замінив", "замінено")))
+    replaced = sum(1 for r in rows if r["reason_kind"] in (Kind.REPLACED, Kind.PHOTO_VERSION))
     cross = sum(1 for r in rows if r["status"] == "dup" and r["orig_topic"] is not None
                 and r["orig_topic"] != r["topic_id"])
 
@@ -64,7 +63,7 @@ def _block(rows: list[dict], cats: dict[int, str], tz_offset: int, now: float) -
         "filtered": status["filtered"],
         "dup": status["dup"],
         "reasons": {g: [{"label": k, "n": n} for k, n in c.most_common()] for g, c in reasons.items()},
-        "released": sum(1 for r in rows if r["reason"] == "переслано вручну"),
+        "released": sum(1 for r in rows if r["reason_kind"] == Kind.RELEASED),
         "dups": {"hidden": status["dup"], "similar": status["similar"], "cross": cross, "replaced": replaced},
         "sources": [{"title": s["title"], "total": s["total"], "filtered": s.get("filtered", 0),
                      "dup": s.get("dup", 0)} for s in sources],
@@ -77,8 +76,8 @@ def week(db: sqlite3.Connection, apart: int | None, tz_offset: int = 0) -> dict:
     """tz_offset: JS getTimezoneOffset() of the viewer, minutes (UTC minus local)."""
     now = time.time()
     cur = db.execute(
-        """SELECT p.ts, p.topic_id, p.source_title, p.status, p.reason, p.filter_cat, p.ad_targets,
-                  o.topic_id AS orig_topic
+        """SELECT p.ts, p.topic_id, p.source_title, p.status, p.reason, p.reason_kind, p.reason_detail,
+                  p.filter_cat, o.topic_id AS orig_topic
            FROM posts p LEFT JOIN posts o ON o.id = p.dup_of
            WHERE p.ts >= ?""", (now - WEEK,))
     names = [c[0] for c in cur.description]
