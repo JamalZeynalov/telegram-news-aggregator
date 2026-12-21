@@ -2,6 +2,8 @@
 
 Collects posts from your channels and forwards them to groups by topic: News, Memes, IT, or any topics of your own. You read a few groups instead of dozens of channels, and the channels themselves sit muted in the archive.
 
+![The admin: a week of statistics, topics on the left, duplicate settings on the right](docs/images/admin.png)
+
 - Duplicates: when five channels post the same story, you get it once. Texts are compared by meaning, photos by image.
 - Filters: show a few examples of what you don't want ("All clear" alerts, for instance), and similar posts stop coming.
 - Ads: caught without AI, by links to other channels, invites and bots.
@@ -20,6 +22,20 @@ Your channels ──► aggregator on a server ──► bot ──► your topi
 The aggregator reads channels as you, so all keys live only on your server and your Mac.
 
 The interface is in Ukrainian and English. It starts in Ukrainian: switch with UA/EN in the admin header or in the app's menu. The starter list of places and the ad words are made for Ukrainian channels.
+
+## Screenshots
+
+The menu bar app: status, today's counters and settings.
+
+<img src="docs/images/menu.png" width="460" alt="The menu bar menu: running for 27 h, 93 posts forwarded today, 10 duplicates, 96 filtered">
+
+A duplicate found by meaning: two channels told the same story in different words, and the second post was hidden.
+
+![The Duplicates tab: the original post and its repeat, 90% similar, hidden](docs/images/duplicates.png)
+
+Filters: ads, locations and categories that learn from your examples.
+
+![The Filters page with ads, locations and two categories](docs/images/filters.png)
 
 ## Installation
 
