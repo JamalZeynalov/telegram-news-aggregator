@@ -1,101 +1,101 @@
-# Налаштування з нуля (інструкція для агента)
+# Setup from scratch (instructions for the agent)
 
-Ти, агент, налаштовуєш цей проєкт для людини, яка щойно склонувала репозиторій. Іди по кроках по черзі. Блок **Людина** означає: зупинись, поясни, що треба зробити, і чекай підтвердження. Після кожного кроку зроби перевірку з блоку **Перевірка**.
+You, the agent, are setting this project up for a person who has just cloned the repository. Follow the steps in order. A **Person** block means: stop, explain what to do, and wait for confirmation. After each step, run the check from its **Check** block.
 
-Правила на весь час:
+Rules for the whole setup:
 
-- Не виводь у чат і не записуй у git: `api_hash`, токен бота, коди входу, паролі, вміст `.env`, `*.session`, `.api_token`.
-- Телефон, код із Telegram, пароль 2FA, картку й реєстрації людина вводить сама.
-- Одна сесія Telegram не може працювати у двох місцях. Перш ніж запускати агрегатор на сервері, зупини його на Маку (це робить `deploy/migrate.sh`).
-- Якщо крок не вдався двічі, опиши помилку людині й спитай, що робити.
+- Never print in the chat or commit to git: `api_hash`, the bot token, login codes, passwords, the contents of `.env`, `*.session`, `.api_token`.
+- The person enters the phone number, the Telegram code, the 2FA password, the card and all sign-up details themselves.
+- One Telegram session can't work in two places. Before starting the aggregator on the server, stop it on the Mac (`deploy/migrate.sh` checks this).
+- If a step fails twice, describe the error to the person and ask what to do.
 
-Загалом 1-2 години, з них ~30 хвилин дій людини.
+1-2 hours in total, about 30 minutes of them the person's.
 
-## 1. Перевір Мак
+## 1. Check the Mac
 
 ```bash
 pwd; sw_vers -productVersion; xcode-select -p; python3 --version; brew --version
 ```
 
-**Перевірка:**
+**Check:**
 - macOS 13+.
-- Репозиторій лежить не в `~/Desktop`, `~/Documents` чи `~/Downloads`: туди macOS не пускає фонові задачі (бекап) без окремого дозволу. Якщо лежить, запропонуй перенести, наприклад у `~/telegram-news-aggregator`.
-- Command Line Tools є. Якщо `xcode-select -p` дає помилку, людина виконує `xcode-select --install` (потрібен пароль Мака, ~10 хв).
-- Python 3.10+. Системний Python у macOS 3.9, його мало. Тоді `brew install python@3.12` і далі всюди замість `python3` пиши `python3.12`. Якщо немає й Homebrew, людина ставить його командою з https://brew.sh (потрібен пароль Мака).
+- The repository is not in `~/Desktop`, `~/Documents` or `~/Downloads`: macOS doesn't let background jobs (the backup) in there without a separate permission. If it is, suggest moving it, for example to `~/telegram-news-aggregator`.
+- Command Line Tools are installed. If `xcode-select -p` fails, the person runs `xcode-select --install` (needs the Mac password, ~10 min).
+- Python 3.10+. The system Python in macOS is 3.9, which is too old. In that case run `brew install python@3.12` and use `python3.12` instead of `python3` from here on. If Homebrew is missing too, the person installs it with the command from https://brew.sh (needs the Mac password).
 
-## 2. Ключі Telegram API
+## 2. Telegram API keys
 
-**Людина** (5 хв):
-1. Відкрити https://my.telegram.org, увійти своїм номером.
-2. API development tools → створити застосунок (назва й опис будь-які).
-3. Скопіювати `api_id` і `api_hash`.
+**Person** (5 min):
+1. Open https://my.telegram.org and log in with your phone number.
+2. API development tools → create an application (any name and description).
+3. Copy `api_id` and `api_hash`.
 
-Ти: створи `.env` і відкрий його людині, щоб вона вставила значення сама:
+You: create `.env` and open it for the person so they paste the values themselves:
 
 ```bash
 cp .env.example .env && open -e .env
 ```
 
-`TG_API_ID` і `TG_API_HASH` заповнює людина, `BOT_TOKEN` лишається порожнім.
+The person fills in `TG_API_ID` and `TG_API_HASH`; `BOT_TOKEN` stays empty.
 
-**Перевірка:** `grep -c '^TG_API_ID=[0-9]\+$' .env` дає `1`.
+**Check:** `grep -c '^TG_API_ID=[0-9]\+$' .env` prints `1`.
 
-## 3. Вхід у Telegram і бот
+## 3. Telegram login and the bot
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt
 ```
 
-**Людина** запускає вхід сама у своєму терміналі (Terminal.app або панель терміналу в застосунку агента), бо скрипт питає телефон, код і пароль 2FA. Дай їй команду з повним шляхом:
+The **Person** runs the login in their own terminal (Terminal.app or the terminal panel of the agent's app), because the script asks for the phone number, the code and the 2FA password. Give them the command with the full path:
 
 ```bash
-cd <шлях до репозиторію> && .venv/bin/python setup_bot.py
+cd <path to the repository> && .venv/bin/python setup_bot.py
 ```
 
-Скрипт входить в акаунт, створює бота через @BotFather, записує токен у `.env` і натискає Start у боті.
+The script logs in to the account, creates a bot through @BotFather, writes the token to `.env` and presses Start in the bot.
 
-**Перевірка:** є файли `account.session` і `bot.session`, а `grep -c '^BOT_TOKEN=.\+' .env` дає `1`.
+**Check:** the files `account.session` and `bot.session` exist, and `grep -c '^BOT_TOKEN=.\+' .env` prints `1`.
 
-## 4. Перший запуск на Маку
+## 4. First run on the Mac
 
-Агрегатор створює базу, токен API (`.api_token`) і службовий канал «Агрегатор · буфер», а ще качає модель для дублікатів (~1 хв):
+The aggregator creates the database, the API token (`.api_token`) and a service channel named "Агрегатор · буфер" (Aggregator · buffer), and downloads the model for duplicates (~1 min):
 
 ```bash
 .venv/bin/python aggregator.py > aggregator.log 2>&1 &
 ```
 
-**Перевірка:** у `aggregator.log` є `Listening` і `Dedup model ready`, є файли `aggregator.db` і `.api_token`. Тоді зупини процес і переконайся, що він зник:
+**Check:** `aggregator.log` has `Listening` and `Dedup model ready`, and the files `aggregator.db` and `.api_token` exist. Then stop the process and make sure it is gone:
 
 ```bash
 pkill -f "python.*aggregator.py"; sleep 3; pgrep -f "python.*aggregator.py" || echo stopped
 ```
 
-## 5. Сервер Oracle
+## 5. Oracle server
 
-**Людина** (20-40 хв):
-1. Зареєструватися на https://signup.cloud.oracle.com. Домашній регіон обирається назавжди: бери найближчий. Потрібна картка, з неї знімуть і повернуть ~$1 для перевірки.
-2. Перейти на Pay As You Go: Billing → Upgrade and Manage Payment. На безкоштовному тріалі ARM-машини часто недоступні («Out of capacity»), а на PAYG вони створюються. Ресурси Always Free і далі коштують $0.
-3. Поставити сповіщення: Billing → Budgets → Create budget на $1.
+**Person** (20-40 min):
+1. Sign up at https://signup.cloud.oracle.com. The home region is chosen for good: take the closest one. A card is required; ~$1 is charged and returned for verification.
+2. Switch to Pay As You Go: Billing → Upgrade and Manage Payment. ARM machines are often unavailable on the free trial ("Out of capacity"), while on PAYG they get created. Always Free resources still cost $0.
+3. Set an alert: Billing → Budgets → Create budget for $1.
 
-Ти: згенеруй ключ для сервера:
+You: generate a key for the server:
 
 ```bash
 ssh-keygen -t ed25519 -N "" -C newsagg -f ~/.ssh/newsagg_ed25519 && cat ~/.ssh/newsagg_ed25519.pub
 ```
 
-**Людина** створює машину (якщо в тебе є доступ до браузера, можеш заповнити форму сам): Compute → Instances → Create instance.
+The **Person** creates the machine (if you have browser access, you can fill in the form yourself): Compute → Instances → Create instance.
 
-| Поле | Значення |
+| Field | Value |
 |---|---|
 | Image | Canonical Ubuntu 24.04 |
-| Shape | Ampere → VM.Standard.A1.Flex, 2 OCPU, 12 GB (безкоштовно до 4 OCPU / 24 GB) |
+| Shape | Ampere → VM.Standard.A1.Flex, 2 OCPU, 12 GB (free up to 4 OCPU / 24 GB) |
 | Networking | Create new virtual cloud network, public subnet |
-| SSH keys | Paste public key: вміст `~/.ssh/newsagg_ed25519.pub` |
-| Boot volume | без змін |
+| SSH keys | Paste public key: the contents of `~/.ssh/newsagg_ed25519.pub` |
+| Boot volume | no changes |
 
-Після створення: instance → Networking → VNIC → IP administration → ⋯ → Edit → Ephemeral public IP → Update. Людина дає тобі цю IP-адресу.
+After it is created: instance → Networking → VNIC → IP administration → ⋯ → Edit → Ephemeral public IP → Update. The person gives you this IP address.
 
-Ти: додай хост (підстав IP):
+You: add the host (put in the IP):
 
 ```bash
 cat >> ~/.ssh/config <<'EOF'
@@ -109,49 +109,49 @@ Host newsagg
 EOF
 ```
 
-**Перевірка:** `ssh -o StrictHostKeyChecking=accept-new newsagg uname -m` дає `aarch64`. Якщо з'єднання висне, машина ще завантажується: зачекай 2 хв і повтори.
+**Check:** `ssh -o StrictHostKeyChecking=accept-new newsagg uname -m` prints `aarch64`. If the connection hangs, the machine is still booting: wait 2 min and try again.
 
-## 6. Розгортання на сервері
+## 6. Deploy to the server
 
 ```bash
 deploy/deploy.sh --setup
 deploy/migrate.sh
 ```
 
-`--setup` копіює код і ставить Python, залежності, сервіс systemd і ротацію логів (~5 хв; на свіжій машині ще до 10 хв чекає, поки Ubuntu доставить оновлення). `migrate.sh` переносить базу, сесії, `.env` і `.api_token` через `scp` і запускає сервіс. Він відмовиться працювати, якщо агрегатор ще запущений на Маку.
+`--setup` copies the code and installs Python, the dependencies, the systemd service and log rotation (~5 min; on a fresh machine it also waits up to 10 min for Ubuntu to finish its updates). `migrate.sh` moves the database, the sessions, `.env` and `.api_token` over `scp` and starts the service. It refuses to run if the aggregator is still running on the Mac.
 
-**Перевірка:**
+**Check:**
 
 ```bash
 ssh newsagg 'systemctl is-active newsagg; curl -s -H "X-Token: $(cat newsagg/.api_token)" 127.0.0.1:8765/health'
 ```
 
-Має бути `active` і `"ok": true`.
+It should print `active` and `"ok": true`.
 
-## 7. Застосунок у рядку меню
+## 7. The menu bar app
 
 ```bash
 native/build.sh --install
 ```
 
-Збирає застосунок, ставить його в `~/Applications`, прописує SSH-хост `newsagg` і запускає. Токен застосунок бере з `.api_token` у цьому репозиторії. Якщо хост називається інакше: `NEWSAGG_HOST=<alias> native/build.sh --install`.
+Builds the app, puts it in `~/Applications`, sets the SSH host `newsagg` and starts it. The app takes the token from `.api_token` in this repository. If the host has another name: `NEWSAGG_HOST=<alias> native/build.sh --install`.
 
-**Перевірка:** `curl -s -H "X-Token: $(cat .api_token)" 127.0.0.1:18765/health` дає `"ok": true` (через тунель застосунку).
+**Check:** `curl -s -H "X-Token: $(cat .api_token)" 127.0.0.1:18765/health` prints `"ok": true` (through the app's tunnel).
 
-**Людина:** у меню газети ввімкнути «Запускати при вході» і дозволити сповіщення, якщо macOS спитає.
+**Person:** the app starts in Ukrainian. For English, open the newspaper menu → Мова → English. Then turn on Open at login in the same menu and allow notifications if macOS asks.
 
-## 8. Нічний бекап
+## 8. Nightly backup
 
 ```bash
 deploy/install_backup.sh
 ```
 
-**Перевірка:** у `~/Backups/newsagg` з'явився файл `aggregator-<дата>.db`.
+**Check:** a file `aggregator-<date>.db` has appeared in `~/Backups/newsagg`.
 
-## 9. Перші теми
+## 9. First topics
 
-**Людина** в адмінці (меню газети → Відкрити адмінку):
-1. Внизу зліва «Нова тема» → назва, наприклад «Новини». Агрегатор сам створить групу в Telegram і додасть туди бота.
-2. У списку джерел вибрати для каналу тему. Нові пости з нього підуть у цю групу, а сам канал піде в архів без звуку.
+The **Person**, in the admin (newspaper menu → Open admin):
+1. New topic at the bottom left → a name, for example News. The aggregator creates the Telegram group and adds the bot to it.
+2. In the list of sources, pick a topic for a channel. Its new posts will go to this group, and the channel itself goes to the archive muted.
 
-Далі див. [usage.md](usage.md). Готово.
+Next, see [usage.md](usage.md). Done.

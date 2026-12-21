@@ -1,43 +1,43 @@
-# Обслуговування
+# Operations
 
-## Команди
+## Commands
 
-| Що | Команда |
+| What | Command |
 |---|---|
-| Тести перед деплоєм (~1 с) | `.venv/bin/python -m pytest -q` |
-| Викотити зміни коду на сервер (~30 с) | `deploy/deploy.sh` |
-| Перезібрати застосунок (~1 хв) | `native/build.sh --install` |
-| Лог | `ssh newsagg 'tail -50 newsagg/aggregator.log'` |
-| Перезапуск | меню газети → Перезапустити агрегатор, або `ssh newsagg sudo systemctl restart newsagg` |
-| Стан | `ssh newsagg systemctl status newsagg` |
+| Tests before a deploy (~1 s) | `.venv/bin/python -m pytest -q` |
+| Roll out code changes to the server (~30 s) | `deploy/deploy.sh` |
+| Rebuild the app (~1 min) | `native/build.sh --install` |
+| Log | `ssh newsagg 'tail -50 newsagg/aggregator.log'` |
+| Restart | newspaper menu → Restart the aggregator, or `ssh newsagg sudo systemctl restart newsagg` |
+| Status | `ssh newsagg systemctl status newsagg` |
 
-`deploy.sh` копіює лише файли, які є в git: новий файл спершу додай через `git add`.
+`deploy.sh` copies only files that are in git: `git add` a new file first.
 
-## Що де
+## Where things are
 
-| | Де |
+| | Where |
 |---|---|
-| Код і дані на сервері | `~/newsagg` (користувач `ubuntu`) |
-| Сервіс | systemd `newsagg`: стартує із системою, перезапускається після падіння |
-| Лог | `~/newsagg/aggregator.log`, ротується щодня |
-| Бекап | щоночі о 03:30 у `~/Backups/newsagg` на Маку, 14 днів |
-| Застосунок | `~/Applications/Агрегатор новин (меню).app`, налаштування в `defaults read local.newsagg.menubar` |
+| Code and data on the server | `~/newsagg` (user `ubuntu`) |
+| Service | systemd `newsagg`: starts with the system, restarts after a crash |
+| Log | `~/newsagg/aggregator.log`, rotated daily |
+| Backup | every night at 03:30 to `~/Backups/newsagg` on the Mac, kept for 14 days |
+| App | `~/Applications/Агрегатор новин (меню).app` (the file name is Ukrainian in both languages), settings in `defaults read local.newsagg.menubar` |
 
-Адмінка на сервері слухає лише `127.0.0.1:8765`. Ззовні відкритий тільки SSH із входом за ключем.
+The admin on the server listens only on `127.0.0.1:8765`. From outside, only SSH with key login is open.
 
-## Типові проблеми
+## Common problems
 
-| Симптом | Причина й рішення |
+| Symptom | Cause and fix |
 |---|---|
-| «Out of capacity» при створенні машини в Oracle | немає вільних ARM у регіоні. Перейди на Pay As You Go або повтори пізніше |
-| `deploy.sh --setup` падає на apt | свіжа машина ще ставить оновлення. Скрипт чекає на блокування до 10 хв, просто запусти ще раз |
-| Застосунок показує «Агрегатор недоступний» | `ssh newsagg` не проходить (інтернет, IP змінився) або сервіс упав. Перевір `ssh newsagg systemctl is-active newsagg` |
-| `AUTH_KEY_DUPLICATED` у лозі | сесія запущена у двох місцях. Зупини зайвий екземпляр |
-| Пости перестали приходити, хоча сервіс активний | меню газети → Перезапустити агрегатор |
+| "Out of capacity" when creating the machine in Oracle | no free ARM machines in the region. Switch to Pay As You Go or try again later |
+| `deploy.sh --setup` fails on apt | a fresh machine is still installing updates. The script waits for the lock for up to 10 min, just run it again |
+| The app shows "The aggregator is unreachable" | `ssh newsagg` doesn't get through (internet, the IP changed) or the service is down. Check `ssh newsagg systemctl is-active newsagg` |
+| `AUTH_KEY_DUPLICATED` in the log | the session is running in two places. Stop the extra instance |
+| Posts stopped coming though the service is active | newspaper menu → Restart the aggregator |
 
-## Повернутись на Мак
+## Moving back to the Mac
 
 1. `ssh newsagg sudo systemctl stop newsagg`
 2. `scp newsagg:'newsagg/{aggregator.db,account.session,bot.session}' .`
-3. `./install_autostart.sh` (launchd, автозапуск і перезапуск)
-4. `NEWSAGG_HOST= native/build.sh --install` (застосунок без тунелю, адреса `http://127.0.0.1:8765`)
+3. `./install_autostart.sh` (launchd, autostart and restart)
+4. `NEWSAGG_HOST= native/build.sh --install` (the app without a tunnel, address `http://127.0.0.1:8765`)
