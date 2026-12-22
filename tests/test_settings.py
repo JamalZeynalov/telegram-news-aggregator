@@ -30,6 +30,11 @@ def test_dedup_values_are_validated(settings):
     settings.dedup_threshold = 2
     settings.dedup_recent_threshold = 0.1
     assert (settings.dedup_threshold, settings.dedup_recent_threshold) == (0.99, 0.5)
+    assert settings.dedup_recent_minutes == 30
+    settings.dedup_recent_minutes = 45
+    assert settings.dedup_recent_minutes == 45
+    settings.dedup_recent_minutes = 0
+    assert settings.dedup_recent_minutes == 1
 
 
 def test_alone_topics(settings):

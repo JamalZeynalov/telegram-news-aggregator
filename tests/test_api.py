@@ -100,6 +100,7 @@ def test_dedup_settings(call):
     assert status == 200
     assert (body["mode"], body["threshold"], body["alone"]) == ("on", 0.9, [7])
     assert call("POST", "/dedup", {"mode": "maybe"})[0] == 400
+    assert call("POST", "/dedup", {"recent_minutes": 45})[1]["recent_minutes"] == 45
 
 
 def test_ads_settings(call):

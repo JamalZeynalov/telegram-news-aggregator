@@ -50,7 +50,10 @@ def test_recent_posts_use_the_lower_bar(posts, db):
     pid = remember(posts, source=100)
     close = sig(vector=at_cos(0.75))
     assert dd.find(posts, 1, 200, close, 0.8, recent_threshold=0.7)
-    age(db, pid, dd.RECENT_WINDOW + 60)
+    age(db, pid, 20 * 60)
+    assert dd.find(posts, 1, 200, close, 0.8, recent_threshold=0.7)
+    assert dd.find(posts, 1, 200, close, 0.8, recent_threshold=0.7, recent_minutes=10) is None
+    age(db, pid, 11 * 60)
     assert dd.find(posts, 1, 200, close, 0.8, recent_threshold=0.7) is None
 
 

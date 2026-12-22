@@ -145,7 +145,8 @@ class Delivery:
                 repost = dd.text_version(self.posts, topic.id, post.source_id, sig)
             if not blocked and not repost and mode != "off":
                 match = dd.find(self.posts, topic.id, post.source_id, sig, self.settings.dedup_threshold,
-                                self.settings.dedup_recent_threshold, self.settings.dedup_alone)
+                                self.settings.dedup_recent_threshold, self.settings.dedup_alone,
+                                self.settings.dedup_recent_minutes)
         except Exception:
             log.exception("dedup check failed")
 

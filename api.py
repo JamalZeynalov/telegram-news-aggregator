@@ -17,7 +17,7 @@ GET  /categories/preview?id=&threshold=   recent posts the category would stop
 POST /categories/update {"id", "name"?, "threshold"?}
 POST /categories/delete {"id"}
 POST /keywords         {"text"}      POST /keywords/delete {"id"}
-POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99, "alone": {"topic_id", "on"}}
+POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99, "recent_threshold", "recent_minutes", "alone": {"topic_id", "on"}}
 POST /ads              {"enabled"?: bool, "allow"?: "@name", "disallow"?: "@name"}   the ad filter
                        {"add_word" | "drop_word": {"kind": offer|action, "word"}}   words of shops' ads
 GET  /places/suggest?post_id=   place chips for a post (known places and new names)
@@ -47,7 +47,6 @@ from typing import Protocol
 
 from aiohttp import web
 
-import dedup
 import stats
 from filters import Filters
 from geo import Places
@@ -303,7 +302,7 @@ def _source_routes(d: Deps, started: float) -> list:
 def _dedup_state(d: Deps) -> dict:
     s = d.settings
     return {"mode": s.dedup_mode, "threshold": s.dedup_threshold,
-            "recent_threshold": s.dedup_recent_threshold, "recent_minutes": dedup.RECENT_WINDOW // 60,
+            "recent_threshold": s.dedup_recent_threshold, "recent_minutes": s.dedup_recent_minutes,
             "alone": sorted(s.dedup_alone)}
 
 
@@ -334,6 +333,8 @@ def _filter_routes(d: Deps) -> list:
             d.settings.set_dedup_alone(int(body["alone"]["topic_id"]), bool(body["alone"].get("on")))
         if "recent_threshold" in body:
             d.settings.dedup_recent_threshold = float(body["recent_threshold"])
+        if "recent_minutes" in body:
+            d.settings.dedup_recent_minutes = int(body["recent_minutes"])
         return web.json_response(_dedup_state(d))
 
     async def set_ads(request):

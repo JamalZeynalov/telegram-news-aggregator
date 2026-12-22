@@ -281,7 +281,8 @@ document.documentElement.dataset.theme =
       <p id="ddHint"></p>
       <label class="sl"><span class="slh"><span>Схожість</span><b id="ddThrV"></b></span><input type="range" id="ddThr" min="0.5" max="0.95" step="0.01"></label>
       <div class="ddt"><span class="u">Шукати повтори між темами. Вимкнена тема порівнюється лише сама з собою.</span><div class="chips" id="ddAlone"></div></div>
-      <label class="sl" title="Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий"><span class="slh"><span>Схожість у межах 10 хвилин</span><b id="ddRecV"></b></span><input type="range" id="ddRec" min="0.5" max="0.95" step="0.01"></label>
+      <label class="sl" title="Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий"><span class="slh"><span id="ddRecL">Схожість у межах 30 хвилин</span><b id="ddRecV"></b></span><input type="range" id="ddRec" min="0.5" max="0.95" step="0.01"></label>
+      <div class="ddt"><span class="u">Скільки хвилин між постами вважати близькими.</span><div class="chips" id="ddMin"></div></div>
     </div>
     <h3>Останні пересилання</h3><div id="feed"></div>
   </div>
@@ -320,7 +321,7 @@ window.i18n = (() => {
     "Пошук у тексті постів  (⌘F)": "Search post text  (⌘F)",
     "Усі": "All", "Канали": "Channels", "Групи": "Groups", "Боти": "Bots", "Пости": "Posts",
     "Дублікати": "Duplicates", "Режим дублікатів": "Duplicate mode", "Вимк": "Off", "Тест": "Test", "Увімк": "On",
-    "Схожість": "Similarity", "Схожість у межах 10 хвилин": "Similarity within 10 minutes",
+    "Схожість": "Similarity", "Скільки хвилин між постами вважати близькими.": "How many minutes apart counts as close.",
     "Шукати повтори між темами. Вимкнена тема порівнюється лише сама з собою.": "Look for repeats across topics. A topic switched off is compared only with itself.",
     "Канали переписують ту саму новину своїми словами за кілька хвилин, тому для близьких у часі постів поріг нижчий": "Channels retell the same story in their own words within minutes, so posts close in time get a lower threshold",
     "Останні пересилання": "Latest forwards", "Видалити тему": "Delete topic", "Точно видалити? Натисни ще раз": "Delete for sure? Click again",
@@ -474,7 +475,7 @@ window.i18n = (() => {
     [/^«(.+)» знову видно$/, (s) => `«${s}» visible again`],
     [/^Поріг: (.+)$/, (s) => `Threshold: ${s}`],
     [/^Поріг схожості: (.+)$/, (s) => `Similarity threshold: ${s}`],
-    [/^Схожість у межах 10 хвилин: (.+)$/, (s) => `Similarity within 10 minutes: ${s}`],
+    [/^Схожість у межах (\d+) хвилин(.*)$/, (n, s) => `Similarity within ${n} minutes${s}`],
     [/^«(.+)»: повтори шукаю лише всередині теми$/, (s) => `«${name(s)}»: repeats only inside the topic`],
     [/^«(.+)»: повтори шукаю і в інших темах$/, (s) => `«${name(s)}»: repeats in other topics too`],
     [/^Тему «(.+)» створено, група є в Telegram$/, (s) => `Topic «${s}» created, the group is in Telegram`],
@@ -1176,6 +1177,10 @@ function renderDedup() {
   $("ddThrV").textContent = Math.round($("ddThr").value * 100) + "%";
   if (document.activeElement !== $("ddRec")) $("ddRec").value = data.dedup.recent_threshold;
   $("ddRecV").textContent = Math.round($("ddRec").value * 100) + "%";
+  const min = data.dedup.recent_minutes;
+  $("ddRecL").textContent = `Схожість у межах ${min} хвилин`;
+  $("ddMin").innerHTML = [...new Set([10, 20, 30, 45, 60, min])].sort((a, b) => a - b).map((m) =>
+    `<button class="chip${m === min ? " sel" : ""}" data-dmin="${m}" aria-pressed="${m === min}">${m}</button>`).join("");
   for (const id of ["ddThr", "ddRec"]) $(id)._place?.();
   const alone = data.dedup.alone || [];
   $("ddAlone").innerHTML = data.topics.map((t) => { const on = !alone.includes(t.id);
@@ -1250,7 +1255,11 @@ function bind() {
   $("ddThr").addEventListener("input", () => { $("ddThrV").textContent = Math.round($("ddThr").value * 100) + "%"; });
   $("ddThr").addEventListener("change", () => setDedup({ threshold: Number($("ddThr").value) }).then(() => toast("Поріг схожості: " + $("ddThrV").textContent)));
   $("ddRec").addEventListener("input", () => { $("ddRecV").textContent = Math.round($("ddRec").value * 100) + "%"; });
-  $("ddRec").addEventListener("change", () => setDedup({ recent_threshold: Number($("ddRec").value) }).then(() => toast("Схожість у межах 10 хвилин: " + $("ddRecV").textContent)));
+  $("ddRec").addEventListener("change", () => setDedup({ recent_threshold: Number($("ddRec").value) }).then(() => toast($("ddRecL").textContent + ": " + $("ddRecV").textContent)));
+  $("ddMin").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-dmin]"); if (!b) return;
+    await setDedup({ recent_minutes: Number(b.dataset.dmin) }); toast(`Схожість у межах ${data.dedup.recent_minutes} хвилин`);
+  });
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") { e.preventDefault(); $("q").focus(); $("q").select(); }
     if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("[data-more]")) { e.preventDefault(); e.target.click(); }

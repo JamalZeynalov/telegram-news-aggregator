@@ -63,6 +63,15 @@ class Settings:
         self._set("dedup_recent_threshold", str(_clamp(value, 0.5, 0.99)))
 
     @property
+    def dedup_recent_minutes(self) -> int:
+        """Posts this close in time are compared with the recent threshold."""
+        return int(self._get("dedup_recent_minutes") or dedup.DEFAULT_RECENT_MINUTES)
+
+    @dedup_recent_minutes.setter
+    def dedup_recent_minutes(self, value: int) -> None:
+        self._set("dedup_recent_minutes", str(int(_clamp(value, 1, dedup.WINDOW // 60))))
+
+    @property
     def dedup_alone(self) -> set[int]:
         """Topics whose duplicates are looked for only inside the topic (Радар: alerts aren't news)."""
         return _ids(self._get("dedup_alone"))

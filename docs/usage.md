@@ -36,7 +36,7 @@ The right panel of the admin: the mode, topic switches and two sliders with a sc
 | Slider | What it sets | Default |
 |---|---|---|
 | Similarity | how similar a post must be to count as a duplicate | 80% |
-| Similarity within 10 minutes | the same for posts up to 10 minutes apart. Channels retell the same story in their own words, so the threshold is lower here | 70% |
+| Similarity within 30 minutes | the same for posts up to 30 minutes apart. Channels retell the same story in their own words, so the threshold is lower here. The buttons under the slider change the number of minutes | 70% |
 
 The second slider matters only when it is lower than the first. Photos are compared separately, by perceptual hash. All duplicates found are in the topic, on the Duplicates tab.
 

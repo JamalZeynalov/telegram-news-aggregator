@@ -26,9 +26,9 @@ IMAGE_MAX_DISTANCE = 6      # Hamming distance between 64-bit perceptual hashes
 MODES = ("off", "shadow", "on")
 DEFAULT_MODE = "shadow"
 DEFAULT_THRESHOLD = 0.80
-# Channels repost the same event within minutes, each in its own words; such pairs
-# score a bit lower (0.70-0.79), so posts this close in time get their own, lower bar.
-RECENT_WINDOW = 10 * 60
+# Channels repost the same event within half an hour, each in its own words; such pairs
+# score a bit lower (0.70-0.83), so posts this close in time get their own, lower bar.
+DEFAULT_RECENT_MINUTES = 30
 DEFAULT_RECENT_THRESHOLD = 0.70
 # A channel sometimes posts the text first and the same text with a photo a minute later:
 # the photo version replaces the one already in the group.
@@ -97,21 +97,24 @@ class History(Protocol):
 
 
 def find(history: History, topic_id: int, source_id: int, sig: Signature, threshold: float,
-         recent_threshold: float = DEFAULT_RECENT_THRESHOLD, alone: set[int] = frozenset()) -> Match | None:
+         recent_threshold: float = DEFAULT_RECENT_THRESHOLD, alone: set[int] = frozenset(),
+         recent_minutes: int = DEFAULT_RECENT_MINUTES) -> Match | None:
     """The best earlier post like this one. Topics in `alone` are compared only within
     themselves; the rest are compared with each other (the same news in Новини and Fun News)."""
     if (sig.vector is None or len(sig.text) < MIN_TEXT) and sig.phash is None:
         return None
     now = time.time()
+    recent_since = now - recent_minutes * 60
     best: Match | None = None
     for e in history.forwarded_since(now - WINDOW, topic_id, alone):
-        for m in _matches(e, source_id, sig, threshold, recent_threshold, now):
+        bar = min(threshold, recent_threshold) if e.ts >= recent_since else threshold
+        for m in _matches(e, source_id, sig, bar):
             if not best or m.score > best.score:
                 best = m
     return best
 
 
-def _matches(e: Earlier, source_id: int, sig: Signature, threshold: float, recent_threshold: float, now: float):
+def _matches(e: Earlier, source_id: int, sig: Signature, bar: float):
     image = sig.phash is not None and e.phash is not None and hamming(sig.phash, e.phash) <= IMAGE_MAX_DISTANCE
     if e.source_id == source_id:
         # A channel posting the same picture again (often after deleting the first one).
@@ -123,7 +126,6 @@ def _matches(e: Earlier, source_id: int, sig: Signature, threshold: float, recen
         yield Match(e.id, "image", 1 - hamming(sig.phash, e.phash) / 64, e.source_title)
     if sig.vector is not None and e.vector is not None and len(sig.text) >= MIN_TEXT:
         score = float(e.vector @ sig.vector)
-        bar = min(threshold, recent_threshold) if now - e.ts <= RECENT_WINDOW else threshold
         if score >= bar:
             yield Match(e.id, "text", score, e.source_title)
 
