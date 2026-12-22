@@ -37,7 +37,7 @@ def test_counts_statuses_and_reasons(db, filters):
     assert all_["reasons"]["geo"] == [{"label": "Харківщина", "n": 2}]
     assert all_["reasons"]["kw"] == [{"label": "казино", "n": 1}]
     assert all_["reasons"]["cat"] == [{"label": "Тривоги", "n": 1}]
-    assert all_["reasons"]["ads"] == [{"label": "Реклама за посиланнями", "n": 1}]
+    assert all_["reasons"]["ads"] == [{"label": "Реклама", "n": 1}]
     assert all_["reasons"]["manual"] == [{"label": "Прибрано вручну", "n": 1}]
     assert all_["released"] == 1
     assert all_["dups"] == {"hidden": 1, "similar": 1, "cross": 1, "replaced": 0}

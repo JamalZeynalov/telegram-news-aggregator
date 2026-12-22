@@ -360,7 +360,7 @@ window.i18n = (() => {
     "Що вона зупинила б серед постів за тиждень (червоне зупинить, сіре пропустить):": "What it would stop among this week's posts (red stops, grey passes):",
     "Нічого схожого серед останніх постів.": "Nothing similar among recent posts.", "📢 Реклама": "📢 Ads", "вимкнено": "off",
     "Вимкнути": "Turn off", "Увімкнути": "Turn on",
-    "Без ШІ: дивиться, куди ведуть посилання. Новини посилаються на конкретний пост чи статтю, а реклама кличе в чужий канал чи бота («t.me/канал», «@канал», запрошення), має мало тексту навколо посилання, слова на кшталт «розіграш», «промокод», «підписуйся» або кнопки. Підпис самого каналу (його «Підписатися» в кожному пості) не рахується.": "No AI: looks at where links lead. News links to a specific post or article, while ads call you to someone else's channel or bot («t.me/channel», «@channel», invites), have little text around the link, words like «giveaway», «promo code», «subscribe», or buttons. The channel's own signature (its «Subscribe» in every post) doesn't count.",
+    "Без ШІ: дивиться, куди ведуть посилання. Новини посилаються на конкретний пост чи статтю, а реклама кличе в чужий канал чи бота («t.me/канал», «@канал», запрошення), має мало тексту навколо посилання, слова на кшталт «промокод», «підписуйся» або кнопки. Підпис самого каналу (його «Підписатися» в кожному пості) не рахується. Розіграші проходять, якщо для участі не треба купувати чи донатити.": "No AI: looks at where links lead. News links to a specific post or article, while ads call you to someone else's channel or bot («t.me/channel», «@channel», invites), have little text around the link, words like «promo code», «subscribe», or buttons. The channel's own signature (its «Subscribe» in every post) doesn't count. Giveaways pass, unless you have to buy or donate to take part.",
     "Не реклама: ці канали й посилання завжди пропускаються. Сюди потрапляє все, на чому ти натиснув «✅ Це важливе».": "Not ads: these channels and links always pass. Everything you marked «✅ This matters» lands here.",
     "не реклама": "not an ad", "Прибрати виняток": "Remove the exception", "Поки порожньо.": "Empty so far.",
     "@канал, якому можна згадувати інших": "@channel allowed to mention others", "Новий виняток": "New exception",
@@ -370,7 +370,7 @@ window.i18n = (() => {
     "Режим «Увімк»: повтори не пересилаються, їх видно тільки тут. Жовте — переслано, червоне — сховано.": "«On» mode: repeats are not forwarded, you see them only here. Yellow: forwarded, red: hidden.",
     "Тестовий режим: повтори ще пересилаються в групу, а тут позначені жовтим. Коли переконаєшся, що тут лише справжні дублікати, увімкни «Увімк» на панелі справа. Жовте — переслано, червоне — сховано.": "Test mode: repeats are still forwarded to the group and marked yellow here. Once you are sure these are real duplicates, switch to «On» in the right panel. Yellow: forwarded, red: hidden.",
     "Пошук дублікатів вимкнено на панелі справа. Жовте — переслано, червоне — сховано.": "Duplicate search is off in the right panel. Yellow: forwarded, red: hidden.",
-    "Локації": "Locations", "Категорії": "Categories", "Реклама за посиланнями": "Ads by links", "Ключові слова": "Keywords",
+    "Локації": "Locations", "Категорії": "Categories", "Ключові слова": "Keywords",
     "Прибрано вручну": "Removed by hand", "Інше": "Other", "за 7 днів": "last 7 days", "Усі теми": "All topics",
     "Нічого не відфільтровано.": "Nothing filtered.", "Пройшло": "Passed", "Відфільтровано": "Filtered",
     "Пости за останні 7 днів з усіх тем. Старші база не зберігає.": "Posts from all topics over the last 7 days. The database keeps nothing older.",
@@ -390,6 +390,11 @@ window.i18n = (() => {
     "Переслано в групу": "Forwarded to the group", "Переслано. Ці посилання більше не вважатимуться рекламою": "Forwarded. These links won't count as ads anymore",
     "Переслано. Категорія запам’ятала виняток": "Forwarded. The category remembered the exception",
     "Фільтр реклами увімкнено": "Ad filter on", "Фільтр реклами вимкнено": "Ad filter off", "Виняток прибрано": "Exception removed",
+    "Реклама закладів і магазинів: у пості є пропозиція, а поруч ціна, телефон, адреса чи заклик купити. Досить початку слова: «знижк» знайде і «знижка», і «знижками».": "Ads of shops and cafes: the post has an offer, plus a price, a phone, an address or a call to buy. The start of a word is enough: «знижк» finds both «знижка» and «знижками».",
+    "пропозиція": "offer", "заклик": "call to buy", "Прибрати слово": "Remove the word", "Слово прибрано": "Word removed",
+    "Слово пропозиції, напр. «знижк»": "Offer word, e.g. «знижк»", "Слово-заклик, напр. «замовля»": "Call to buy, e.g. «замовля»",
+    "Нове слово пропозиції": "New offer word", "Нове слово-заклик": "New call-to-buy word",
+    "Переслано. Щоб таке не зупинялось, прибери слово у Фільтрах, у блоці «Реклама»": "Forwarded. To stop blocking posts like this, remove the word in Filters, under «Ads»",
     "Категорію видалено": "Category deleted", "Приклад прибрано": "Example removed",
     "Потрібні назва і хоча б один приклад": "A name and at least one example are needed", "Слово видалено": "Word deleted",
     "Пересилаю все, дублікати не шукаю.": "Forwarding everything, not looking for duplicates.",
@@ -430,7 +435,8 @@ window.i18n = (() => {
     [/^не вдалося переслати: (.*)$/, (s) => `couldn't forward: ${s}`],
     [/^реклама: (.+)$/, (s) => "ad: " + [["запрошення в канал", "channel invite"], ["кнопки з посиланнями", "link buttons"],
       ["короткий пост навколо посилання", "short post around the link"], ["посилання займає більшу частину тексту", "the link is most of the text"],
-      ["посилання на бота", "bot link"], ["посилання на джерело", "source link"], ["реферальне посилання", "referral link"],
+      ["посилання на бота", "bot link"], ["посилання на джерело", "source link"], ["рекламне посилання", "ad link"], ["пропозиція «", "offer «"], ["заклик «", "call to buy «"],
+      ["ціна", "price"], ["контакти", "contacts"], ["реферальне посилання", "referral link"],
       [/^реклама /, "promo "], [/слово «/g, "word «"]].reduce((t, [a, b]) => t.replace(a, b), s)],
     [/^Не вдалося: (.*)$/, (s) => `Failed: ${s}`],
     [/^Не вдалося завантажити пости: (.*)$/, (s) => `Couldn't load posts: ${s}`],
@@ -889,16 +895,24 @@ function catCard(c) {
   </div>`;
 }
 
+function adWords(kind, name, hint, label) {
+  const words = pdata.ads?.words?.[kind] || [];
+  return `<div class="ctopics"><span class="u">${name}</span>${words.map((w) => `<button class="chip block" data-dropword="${esc(w)}" data-kind="${kind}" title="Прибрати слово">${esc(w)} ✕</button>`).join("")}</div>
+    <div class="picker" style="border:0;margin:0"><input type="text" id="adw_${kind}" placeholder="${hint}" aria-label="${label}"><button class="act" data-addword="${kind}">Додати</button></div>`;
+}
 function adsCard() {
   const a = pdata.ads || { enabled: true, allowed: [] };
   const caught = pdata.posts.filter((p) => p.ad && p.status === "filtered").length;
   return `<div class="cat">
     <div class="head"><h3>📢 Реклама</h3><span class="u">${a.enabled ? `зупинила ${caught} за тиждень` : "вимкнено"}</span>
       <button class="act${a.enabled ? "" : " warn"}" data-ads="${a.enabled ? "off" : "on"}">${a.enabled ? "Вимкнути" : "Увімкнути"}</button></div>
-    <div class="u">Без ШІ: дивиться, куди ведуть посилання. Новини посилаються на конкретний пост чи статтю, а реклама кличе в чужий канал чи бота («t.me/канал», «@канал», запрошення), має мало тексту навколо посилання, слова на кшталт «розіграш», «промокод», «підписуйся» або кнопки. Підпис самого каналу (його «Підписатися» в кожному пості) не рахується.</div>
+    <div class="u">Без ШІ: дивиться, куди ведуть посилання. Новини посилаються на конкретний пост чи статтю, а реклама кличе в чужий канал чи бота («t.me/канал», «@канал», запрошення), має мало тексту навколо посилання, слова на кшталт «промокод», «підписуйся» або кнопки. Підпис самого каналу (його «Підписатися» в кожному пості) не рахується. Розіграші проходять, якщо для участі не треба купувати чи донатити.</div>
     <div class="sub">Не реклама: ці канали й посилання завжди пропускаються. Сюди потрапляє все, на чому ти натиснув «✅ Це важливе».</div>
     ${a.allowed.map((t) => `<div class="ex"><span class="pol keep">не реклама</span><span class="t">${esc(t)}</span><button class="x" data-unallow="${esc(t)}" aria-label="Прибрати виняток">✕</button></div>`).join("") || `<div class="u">Поки порожньо.</div>`}
     <div class="picker"><input type="text" id="allowIn" placeholder="@канал, якому можна згадувати інших" aria-label="Новий виняток"><button class="act" data-allow>Додати</button></div>
+    <div class="sub">Реклама закладів і магазинів: у пості є пропозиція, а поруч ціна, телефон, адреса чи заклик купити. Досить початку слова: «знижк» знайде і «знижка», і «знижками».</div>
+    ${adWords("offer", "пропозиція", "Слово пропозиції, напр. «знижк»", "Нове слово пропозиції")}
+    ${adWords("action", "заклик", "Слово-заклик, напр. «замовля»", "Нове слово-заклик")}
   </div>`;
 }
 
@@ -943,7 +957,7 @@ function renderDups(v, q) {
 // ---------- Statistics: the week's posts, all topics together ----------
 let sdata = null, sscope = "all";
 const SCOL = { sent: "var(--s-sent)", filtered: "var(--s-filt)", dup: "var(--s-dup)" };  // each theme sets its own
-const GROUPS = { geo: "Локації", cat: "Категорії", ads: "Реклама за посиланнями", kw: "Ключові слова", manual: "Прибрано вручну", other: "Інше" };
+const GROUPS = { geo: "Локації", cat: "Категорії", ads: "Реклама", kw: "Ключові слова", manual: "Прибрано вручну", other: "Інше" };
 async function loadStats() {
   try { sdata = await api("/stats?tz=" + new Date().getTimezoneOffset()); if (!sdata.scopes[sscope]) sscope = "all"; render(); }
   catch (e) { toast("Не вдалося порахувати статистику: " + e.message); }
@@ -1107,8 +1121,13 @@ async function onSpecialClick(e) {
     await call("/examples", { category: name, post_id: Number(b.dataset.newcat) }, (r) => `Категорію «${name}» створено. ` + stopMsg(r)); loadPosts();
   }
   else if ((b = t("[data-keep]"))) { b.disabled = true; const kp = pdata.posts.find((p) => p.id === Number(b.dataset.keep));
-    await call("/posts/keep", { post_id: Number(b.dataset.keep) }, kp?.status === "dup" ? "Переслано в групу" : kp?.ad ? "Переслано. Ці посилання більше не вважатимуться рекламою" : "Переслано. Категорія запам’ятала виняток"); loadPosts(); }
+    await call("/posts/keep", { post_id: Number(b.dataset.keep) }, kp?.status === "dup" ? "Переслано в групу" : kp?.ad ? (/пропозиція «/.test(kp.reason) ? "Переслано. Щоб таке не зупинялось, прибери слово у Фільтрах, у блоці «Реклама»" : "Переслано. Ці посилання більше не вважатимуться рекламою") : "Переслано. Категорія запам’ятала виняток"); loadPosts(); }
   else if ((b = t("[data-ads]"))) { await call("/ads", { enabled: b.dataset.ads === "on" }, b.dataset.ads === "on" ? "Фільтр реклами увімкнено" : "Фільтр реклами вимкнено"); render(); }
+  else if ((b = t("[data-dropword]"))) { await call("/ads", { drop_word: { kind: b.dataset.kind, word: b.dataset.dropword } }, "Слово прибрано"); render(); }
+  else if ((b = t("[data-addword]"))) {
+    const inp = $("adw_" + b.dataset.addword), v = inp.value.trim(); if (!v) return;
+    inp.blur(); await call("/ads", { add_word: { kind: b.dataset.addword, word: v } }, `Слово «${v}» додано`); render();
+  }
   else if ((b = t("[data-unallow]"))) { await call("/ads", { disallow: b.dataset.unallow }, "Виняток прибрано"); render(); }
   else if (t("[data-allow]")) {
     let v = $("allowIn").value.trim(); if (!v) return;
@@ -1216,7 +1235,7 @@ function bind() {
   $("pview").addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || !e.target.matches("input[type=text]")) return;
     e.preventDefault();
-    const btn = e.target.parentElement.querySelector("button.primary, [data-addex], [data-addkw], [data-gnew]");
+    const btn = e.target.parentElement.querySelector("button.primary, [data-addex], [data-addkw], [data-addword], [data-allow], [data-gnew]");
     btn?.click();
   });
   $("ddMode").addEventListener("click", (e) => {

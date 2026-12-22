@@ -11,7 +11,7 @@ Logic:
 - `moderation.py`: what a person does with a post in the admin: teaches a category, returns a post to the group, blocks a place.
 - `dedup.py`: whether a post repeats another one from the last 48 hours (text vector and perceptual hash of the photo). No database: `posts.py` provides the history.
 - `reasons.py`: why a post was stopped (kind and detail). The Ukrainian text is only for display.
-- `ads.py`: ads by links, no AI. `geo.py`: locations, `PlaceMatcher` works without the database.
+- `ads.py`: ads by links and by offers of shops, no AI; free giveaways pass. `geo.py`: locations, `PlaceMatcher` works without the database.
 
 Data:
 - `database.py`: the whole schema, migrations of old databases and the starter places.

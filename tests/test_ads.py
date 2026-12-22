@@ -63,3 +63,68 @@ def test_footer_learns_repeated_lines():
     lines, _, _ = footers.footer(1)
     assert "підписатися" in lines
     assert footers.known(1)
+
+
+SHOP = [
+    ["Хаш all inclusive за 450₴!", "Встигніть забронювати", "☎️0674672828"],
+    ["Замовляй один бургер та отримуй ще один у подарунок!", "+38(050) 665 13 26"],
+    ["Сет Філадельфія за 499 грн, знижка 32%"],
+    ["Новорічний розпродаж, знижки до 29%", "📍 вул. Сумська, 78"],
+]
+
+
+@pytest.mark.parametrize("lines", SHOP)
+def test_shop_ad_needs_no_telegram_link(lines):
+    v = ads.check(post(lines))
+    assert v.is_ad and v.reasons[0].startswith("пропозиція «")
+
+
+@pytest.mark.parametrize("text", [
+    "Компанія опублікувала пост про фінішний розпродаж та небачені знижки.",          # an offer alone
+    "Долар дешевшає: у банках валюту можна купити в середньому по 45,60 грн",         # a price and a call alone
+    "Рятувальники працюють за адресою вул. Сумська, 78. Телефон гарячої лінії 0674672828",
+])
+def test_news_with_one_sign_is_not_a_shop_ad(text):
+    assert not ads.check(post([text])).is_ad
+
+
+def test_long_digest_needs_two_more_signs():
+    digest = [NEWS, NEWS, NEWS, "Мережа оголосила розпродаж.", "Бензин коштує 60 грн."]
+    assert not ads.check(post(digest)).is_ad
+    assert ads.check(post(digest + ["Замовляй зараз"])).is_ad
+
+
+def test_tracked_link_counts_only_next_to_an_offer():
+    f = post(["Шалений розпродаж парфумерії"])
+    assert not ads.check(f).is_ad
+    f.tracked = True
+    assert ads.check(f).is_ad
+    news = post(["Уряд ухвалив рішення"])
+    news.tracked = True
+    assert ads.check(news).score == 0
+
+
+def test_shop_ad_with_its_channel_in_the_last_line_is_not_a_source_credit():
+    catalog = "Сьомга слабосолона, філе, 200 г, 259,90 грн, знижка. " * 6
+    f = post([catalog, "Підписуйтеся на Telegram-канал РОСТ"], {"@shop": 4}, {"@shop": {"рост"}})
+    assert ads.check(f).is_ad
+
+
+def test_giveaway_passes_even_with_invites_and_buttons():
+    f = post(["РОЗІГРАШ 45 000 ГРН", "Серед купи призів", "Підписатися на Про Бізнес"], {"+abc": 10}, buttons=1)
+    assert not ads.check(f).is_ad
+
+
+@pytest.mark.parametrize("line", ["Купуй каву від 200 грн і бери участь", "Серед усіх, хто задонатить від 260 гривень",
+                                  "Промокод на ставку в казино, підпишись"])
+def test_giveaway_you_pay_for_is_an_ad(line):
+    assert ads.check(post(["Великий розіграш призів", line], {"+abc": 0})).is_ad
+    if "грн" in line or "гривень" in line:
+        assert ads.check(post(["Великий розіграш призів", line])).is_ad
+
+
+def test_words_match_from_the_start_and_can_be_changed():
+    words = ads.Words(offer=("акційн",), action=())
+    assert ads.check(post(["Акційна піца 99 грн"]), words=words).is_ad
+    assert not ads.check(post(["Знижка, піца 99 грн"]), words=words).is_ad
+    assert not ads.check(post(["Реакційна маса, 99 грн"]), words=words).is_ad

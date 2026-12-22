@@ -1,7 +1,11 @@
 """Typed settings. Every key of the settings table is read, parsed and validated here only."""
 
+import ads
 import dedup
 from storage import Storage
+
+
+AD_WORD_KINDS = ("offer", "action")
 
 
 def _ids(value: str | None) -> set[int]:
@@ -87,6 +91,26 @@ class Settings:
 
     def disallow_ads(self, target: str) -> None:
         self._set("ads_allowed", _join(self.ads_allowed - {target}))
+
+    @property
+    def ad_words(self) -> ads.Words:
+        """Word starts of a shop's ad: an offer and a call to buy. The built-in lists until edited."""
+        saved = {kind: self._get(f"ads_{kind}_words") for kind in AD_WORD_KINDS}
+        return ads.Words(**{k: tuple(w for w in v.split("\n") if w) for k, v in saved.items() if v is not None})
+
+    def _set_ad_words(self, kind: str, change) -> None:
+        if kind not in AD_WORD_KINDS:
+            raise ValueError(f"unknown word list: {kind}")
+        self._set(f"ads_{kind}_words", "\n".join(change(getattr(self.ad_words, kind))))
+
+    def add_ad_word(self, kind: str, word: str) -> None:
+        word = " ".join(str(word).lower().split())
+        if len(word) < 3:
+            raise ValueError("слово має бути від 3 символів")
+        self._set_ad_words(kind, lambda words: dict.fromkeys((*words, word)))
+
+    def drop_ad_word(self, kind: str, word: str) -> None:
+        self._set_ad_words(kind, lambda words: [w for w in words if w != word])
 
     # ---------- Telegram plumbing ----------
 

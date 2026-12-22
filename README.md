@@ -6,7 +6,7 @@ Collects posts from your channels and forwards them to groups by topic: News, Me
 
 - Duplicates: when five channels post the same story, you get it once. Texts are compared by meaning, photos by image.
 - Filters: show a few examples of what you don't want ("All clear" alerts, for instance), and similar posts stop coming.
-- Ads: caught without AI, by links to other channels, invites and bots.
+- Ads: caught without AI, by links to other channels, invites and bots, and by offers with a price, a contact or a call to buy. Free giveaways pass.
 - Nothing gets lost: everything stopped is visible in the admin with the reason, and one click forwards it.
 - Free: an Oracle Always Free server, no paid APIs.
 

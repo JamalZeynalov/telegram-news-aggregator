@@ -104,9 +104,14 @@ def test_dedup_settings(call):
 
 def test_ads_settings(call):
     _, body = call("POST", "/ads", {"enabled": False, "allow": "@friends"})
-    assert body["ads"] == {"enabled": False, "allowed": ["@friends"]}
+    assert body["ads"]["enabled"] is False and body["ads"]["allowed"] == ["@friends"]
     _, body = call("POST", "/ads", {"disallow": "@friends"})
     assert body["ads"]["allowed"] == []
+    _, body = call("POST", "/ads", {"add_word": {"kind": "offer", "word": "акційн"}})
+    assert "акційн" in body["ads"]["words"]["offer"]
+    _, body = call("POST", "/ads", {"drop_word": {"kind": "offer", "word": "акційн"}})
+    assert "акційн" not in body["ads"]["words"]["offer"]
+    assert call("POST", "/ads", {"add_word": {"kind": "offer", "word": "а"}})[0] == 400
 
 
 def test_keywords(call):

@@ -4,6 +4,10 @@ News posts link to a specific post or article ("t.me/chan/123", "suspilne.media/
 and sign with their own @channel. Promo posts send you to *another* channel or bot
 as a whole ("t.me/plt_memes", "@plt_memes", "t.me/+invite"), often with little text
 around the link, ad markers ("#реклама", "промокод") or URL buttons.
+
+Shops and cafes link to Instagram or to nothing at all, so their ads are found by the
+text: an offer ("знижка", "у подарунок") plus a price, a contact or a call to buy.
+Giveaways are welcome, unless you have to buy or donate to take part.
 """
 import re
 from dataclasses import dataclass, field
@@ -24,7 +28,54 @@ MARKERS = re.compile(
 STRONG = re.compile(r"#реклам|#ad\b|#промо|\bреклама\b|на правах реклами|партнерськ|промокод|\berid\b|"
                     r"розіграш|розыгрыш|казино|букмекер", re.I)
 LONG_POST = 800  # characters without spaces
+
+# Word starts, any case; a person edits both lists in the admin (settings.ad_words).
+OFFER_WORDS = ("знижк", "скидк", "розпродаж", "у подарунок", "в подарунок", "безкоштовна доставка",
+               "безкоштовну доставку", "промокод", "спецпропозиц", "супер пропозиц", "комплімент від",
+               "all inclusive", "welcome drink", "призовий фонд")
+ACTION_WORDS = ("замовля", "замовити", "бронюй", "забронюва", "купуй", "купіть", "купити", "встигн",
+                "завітай", "запрошуємо", "чекаємо на вас", "реєструй", "реєстрація", "місць обмежен",
+                "оплачуй", "переглядайте")
+PRICE = re.compile(r"\d\s?(?:₴|грн|гривень|гривні|uah\b)|[₴$€]\s?\d", re.I)
+CONTACT = re.compile(r"(?<!\d)(?:\+?38)?[\s(-]*0\d{2}[\s)-]*\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)|📍|☎|\bвул\.", re.I)
+
+GIVEAWAY = re.compile(r"розіграш|розыгрыш|розігру|разыгр|giveaway|гів[еа]вей", re.I)
+# What turns a giveaway into an ad: you pay to take part, or it raises money.
+BUY = re.compile(r"\b(?:замов[лт]\w+|замовити|купуй\w*|купіть|купити|купи\b(?!\s+(?:приз|подарунк))|купівл\w+|"
+                 r"придба\w+|оплат\w+|оплачу\w+|передплат\w+|знижк\w+|розпродаж\w*|промокод\w*|казино|букмекер\w*)", re.I)
+FUND = re.compile(r"донат|monobank\.ua/jar|\bзбираємо\b|\bзб(?:ір|ору|ори|орів|орах)\b|номер карт", re.I)
 TG_LINK = re.compile(r"(?:https?://)?(?:t\.me|telegram\.me)/([^\s?#]+)", re.I)
+
+
+@dataclass(frozen=True)
+class Words:
+    offer: tuple[str, ...] = OFFER_WORDS
+    action: tuple[str, ...] = ACTION_WORDS
+
+
+def _find(words: tuple[str, ...], text: str) -> str | None:
+    """The first of these word starts that is in the text."""
+    text = re.sub(r"\s+", " ", text.lower())
+    return next((w for w in words if re.search(r"(?<!\w)" + re.escape(w.lower()), text)), None)
+
+
+def is_giveaway(text: str) -> bool:
+    """A giveaway you can join for free."""
+    return bool(GIVEAWAY.search(text)) and not BUY.search(text) and not FUND.search(text)
+
+
+def commercial(text: str, tracked: bool, words: Words) -> list[str]:
+    """Signals of a shop's or a cafe's ad, or nothing if there are too few of them."""
+    giveaway = GIVEAWAY.search(text)
+    offer = _find(words.offer, text) or (giveaway and giveaway.group(0).lower())
+    if not offer:
+        return []
+    action = _find(words.action, text)
+    signs = [name for name, found in (("ціна", PRICE.search(text)), ("контакти", CONTACT.search(text)),
+                                      (f"заклик «{action}»", action), ("рекламне посилання", tracked)) if found]
+    # A long digest can have a sale in one story and a price in another.
+    need = 2 if len(re.sub(r"\s+", "", text)) >= LONG_POST else 1
+    return [f"пропозиція «{offer}»", *signs] if len(signs) >= need else []
 
 
 @dataclass
@@ -73,6 +124,7 @@ class Features:
     buttons: int
     referral: bool
     anchors: dict[str, set[str]] = field(default_factory=dict)  # target -> texts the link sits on
+    tracked: bool = False            # a link with an ad campaign's tag; news sites use them too
 
 
 def _base(name: str) -> str:
@@ -90,7 +142,7 @@ def features(messages, own_username: str | None) -> Features:
     text = "\n".join(m.message or "" for m in messages)
     targets: dict[str, int] = {}
     anchors: dict[str, set[str]] = {}
-    buttons, referral = 0, False
+    buttons, referral, tracked = 0, False, False
     for m in messages:
         for ent, ent_text in (m.get_entities_text() or []):
             if isinstance(ent, MessageEntityMention):
@@ -111,9 +163,12 @@ def features(messages, own_username: str | None) -> Features:
                     anchors.setdefault(key, set()).add(_norm_line(ent_text))
             elif re.search(r"[?&](ref|utm_campaign|aff|partner|promo)=", url, re.I):
                 referral = True
+            elif re.search(r"[?&]utm_source=", url, re.I):
+                tracked = True
         for row in (m.buttons or []):
             buttons += sum(bool(getattr(b, "url", None)) for b in row)
-    return Features([l for l in text.splitlines() if l.strip()], targets, buttons, referral, anchors)
+    return Features([l for l in text.splitlines() if l.strip()], targets, buttons, referral, anchors,
+                    tracked)
 
 
 class Footers:
@@ -152,13 +207,17 @@ class Footers:
 
 
 def check(f: Features, footer: tuple[set[str], set[str], bool] = (set(), set(), False),
-          allowed: set[str] = frozenset()) -> Verdict:
+          allowed: set[str] = frozenset(), words: Words = Words()) -> Verdict:
     """Scores one post (an album counts as one) against its source's footer."""
     foot_lines, foot_targets, foot_buttons = footer
     allowed = {"@" + a.lower().lstrip("@") if not a.startswith("+") else a for a in allowed}
     v = Verdict()
     body = [l for l in f.lines if _norm_line(l) not in foot_lines]
     text = "\n".join(body)
+    if is_giveaway(text):
+        v.reasons.append("розіграш")
+        return v
+    shop = commercial(text, f.tracked or f.referral, words)
     promo = {t: n for t, n in f.targets.items() if t not in foot_targets and t not in allowed}
     # News crediting its source in the last line: "Радіо Свобода. Підписуйтесь" with a link on it.
     last = _norm_line(body[-1]) if body else ""
@@ -190,4 +249,7 @@ def check(f: Features, footer: tuple[set[str], set[str], bool] = (set(), set(), 
     if len(re.sub(r"\s+", "", text)) >= LONG_POST and not STRONG.search(text) and v.is_ad:
         v.score = min(v.score, THRESHOLD - 0.1)
         v.reasons.append("довгий пост без рекламних слів")
+    if shop:
+        v.score = max(v.score, THRESHOLD)
+        v.reasons = shop + [r for r in v.reasons if not r.startswith(("посилання на джерело", "довгий пост"))]
     return v

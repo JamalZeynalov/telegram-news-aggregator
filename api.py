@@ -19,6 +19,7 @@ POST /categories/delete {"id"}
 POST /keywords         {"text"}      POST /keywords/delete {"id"}
 POST /dedup            {"mode": off|shadow|on, "threshold": 0.5..0.99, "alone": {"topic_id", "on"}}
 POST /ads              {"enabled"?: bool, "allow"?: "@name", "disallow"?: "@name"}   the ad filter
+                       {"add_word" | "drop_word": {"kind": offer|action, "word"}}   words of shops' ads
 GET  /places/suggest?post_id=   place chips for a post (known places and new names)
 POST /places           {"name", "kind": block|allow, "stems"?, "post_id"?}   post_id: drop its copy from the group
 POST /places/update    {"id", "name"?, "kind"?, "stems"?}    POST /places/delete {"id"}
@@ -33,6 +34,7 @@ Errors: {"error": text}; 400 for bad input, 404 for what is gone.
 import asyncio
 import base64
 import collections
+import dataclasses
 import logging
 import os
 import re
@@ -310,7 +312,8 @@ def _filter_routes(d: Deps) -> list:
 
     def filters_state() -> dict:
         return {"categories": d.filters.categories(), "keywords": d.filters.keywords(),
-                "ads": {"enabled": d.settings.ads_enabled, "allowed": sorted(d.settings.ads_allowed)},
+                "ads": {"enabled": d.settings.ads_enabled, "allowed": sorted(d.settings.ads_allowed),
+                        "words": dataclasses.asdict(d.settings.ad_words)},
                 "places": d.places.all(), "place_topics": d.places.topics()}
 
     def places_state() -> dict:
@@ -341,6 +344,10 @@ def _filter_routes(d: Deps) -> list:
             d.settings.allow_ads([body["allow"]])
         if body.get("disallow"):
             d.settings.disallow_ads(str(body["disallow"]))
+        if body.get("add_word"):
+            d.settings.add_ad_word(body["add_word"]["kind"], body["add_word"]["word"])
+        if body.get("drop_word"):
+            d.settings.drop_ad_word(body["drop_word"]["kind"], body["drop_word"]["word"])
         return ok(**filters_state())
 
     async def keep_post(request):

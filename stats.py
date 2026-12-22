@@ -16,7 +16,7 @@ def _reason(row: dict, cats: dict[int, str]) -> tuple[str, str]:
     if kind == Kind.REMOVED:
         return "manual", "Прибрано вручну"
     if kind == Kind.AD:
-        return "ads", "Реклама за посиланнями"
+        return "ads", "Реклама"
     if kind == Kind.CATEGORY:
         return "cat", cats.get(row["filter_cat"], detail or "Видалена категорія")
     if kind == Kind.PLACE:

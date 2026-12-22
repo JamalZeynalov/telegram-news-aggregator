@@ -195,7 +195,8 @@ class Delivery:
         if not self.footers.known(post.source_id) and post.source_id not in self._footers_tried:
             await self._learn_footer(post)
         feats = ads.features(post.messages, post.username)
-        verdict = ads.check(feats, self.footers.footer(post.source_id), self.settings.ads_allowed)
+        verdict = ads.check(feats, self.footers.footer(post.source_id), self.settings.ads_allowed,
+                            self.settings.ad_words)
         self.footers.learn(post.source_id, feats)
         return verdict if verdict.is_ad else None
 

@@ -1,5 +1,6 @@
 import pytest
 
+import ads
 import dedup as dd
 from settings import Settings
 
@@ -62,3 +63,19 @@ def test_stats_apart_must_be_an_existing_topic(settings):
     assert settings.stats_apart({1}) is None
     settings.set_stats_apart(None)
     assert settings.stats_apart({1, 7}) is None
+
+
+def test_ad_words_start_built_in_and_are_edited(settings):
+    assert settings.ad_words == ads.Words()
+    settings.add_ad_word("offer", "  Акційна   ЦІНА ")
+    settings.add_ad_word("offer", "акційна ціна")
+    assert settings.ad_words.offer == (*ads.OFFER_WORDS, "акційна ціна")
+    settings.drop_ad_word("offer", "знижк")
+    assert "знижк" not in settings.ad_words.offer
+    for word in ads.ACTION_WORDS:
+        settings.drop_ad_word("action", word)
+    assert settings.ad_words.action == ()  # an emptied list stays empty
+    with pytest.raises(ValueError):
+        settings.add_ad_word("offer", "аб")
+    with pytest.raises(ValueError):
+        settings.add_ad_word("other", "слово")
